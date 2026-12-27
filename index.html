@@ -1982,6 +1982,48 @@
     .inbox-thread-item.active { border-color: var(--primary); }
     .chat-compose-row { display: flex; gap: 8px; margin-top: 8px; }
     .chat-compose-row input { flex: 1; }
+    /* --- Home (signed-in) redesign: compact, mobile-first --- */
+    .home-topbar-card { padding: 16px 20px; margin-bottom: 14px; }
+    .home-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .home-user { min-width: 0; }
+    .home-user-name { margin: 0; font-size: 1.02rem; overflow-wrap: anywhere; }
+    .home-user-email { margin: 2px 0 0; color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+    .home-user-email:empty { display: none; }
+    .home-topbar .btn { flex-shrink: 0; }
+    .home-details { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; }
+    .home-details > summary { cursor: pointer; font-weight: 700; font-size: 0.9rem; color: var(--muted);
+      padding: 8px 2px; list-style-position: inside; }
+    .home-details > summary:hover { color: var(--text); }
+    .home-action-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      width: 100%; text-align: left; padding: 16px; margin-top: 10px;
+      background: var(--sub-bg); color: var(--text); border: 1.5px solid var(--border);
+      border-radius: 12px; font-family: inherit; font-size: 1rem; font-weight: 700; cursor: pointer; }
+    .home-action-btn:hover { border-color: var(--primary); }
+    .home-action-btn[aria-expanded="true"] { border-color: var(--primary); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+    .home-chevron { flex-shrink: 0; color: var(--muted); transition: transform 0.15s; }
+    .home-action-btn[aria-expanded="true"] .home-chevron { transform: rotate(180deg); }
+    .home-panel { border: 1.5px solid var(--primary); border-top: none;
+      border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; padding: 16px; }
+    .home-panel > p { margin: 0 0 12px; }
+    .home-empty { text-align: center; color: var(--muted); padding: 14px 8px; }
+    .home-empty p { margin: 0 0 4px; }
+    .my-group-row { display: flex; align-items: stretch; gap: 8px; margin-bottom: 10px; }
+    .my-group-row:last-child { margin-bottom: 0; }
+    .my-group-main { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; text-align: left; padding: 14px 16px; background: var(--sub-bg); color: var(--text);
+      border: 1.5px solid var(--border); border-radius: 12px; font-family: inherit; cursor: pointer; }
+    button.my-group-main:hover { border-color: var(--primary); }
+    .my-group-info { min-width: 0; }
+    .my-group-name { display: block; font-size: 1.05rem; font-weight: 800; overflow-wrap: anywhere; }
+    .my-group-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px;
+      color: var(--muted); font-size: 0.82rem; }
+    .my-group-chevron { flex-shrink: 0; font-size: 1.3rem; color: var(--muted); }
+    .my-group-remove { flex-shrink: 0; align-self: center; }
+    @media (max-width: 680px) {
+      .home-topbar-card { padding: 14px; }
+      .home-panel { padding: 14px; }
+      .my-group-main { padding: 12px 14px; }
+    }
 
   </style>
 </head>
@@ -2089,26 +2131,32 @@
 
     <!-- ============ VIEW: ΑΡΧΙΚΗ (συνδεδεμένος) ============ -->
     <div id="homeView" class="hidden">
-      <div class="card">
-        <div class="section-header">
-          <h2 style="margin:0;">👤 Το προφίλ μου</h2>
-          <span id="superBadge" class="badge badge-super hidden">⭐ Super Admin</span>
-        </div>
-        <p style="margin: 0 0 4px;"><strong id="profileName">—</strong> <span id="profileEmail" style="color: var(--muted);"></span></p>
-        <div class="form-group" style="margin-top: 10px;">
-          <label for="profileUid">Το UID του λογαριασμού μου</label>
-          <div class="input-with-btn">
-            <input type="text" id="profileUid" class="mono" readonly />
-            <button type="button" id="copyUidBtn" class="btn btn-outline btn-sm">📋 Αντιγραφή UID</button>
+      <!-- Συμπαγής μπάρα χρήστη -->
+      <div class="card home-topbar-card">
+        <div class="home-topbar">
+          <div class="home-user">
+            <p class="home-user-name">👤 <strong id="profileName">—</strong> <span id="superBadge" class="badge badge-super hidden">⭐ Super Admin</span></p>
+            <p id="profileEmail" class="home-user-email"></p>
           </div>
-          <p style="color: var(--muted); font-size: 0.82rem; margin: 6px 0 0;">
-            Το UID χρειάζεται για την αρχική ρύθμιση (bootstrap) του super admin και για να σε προσθέσει κάποιος διαχειριστής ομάδας.
-          </p>
+          <button type="button" id="profileSignOutBtn" class="btn btn-outline btn-sm">Αποσύνδεση</button>
         </div>
+        <details id="accountDetails" class="home-details">
+          <summary>Λεπτομέρειες λογαριασμού</summary>
+          <div class="form-group" style="margin-top: 10px;">
+            <label for="profileUid">Το UID του λογαριασμού μου</label>
+            <div class="input-with-btn">
+              <input type="text" id="profileUid" class="mono" readonly />
+              <button type="button" id="copyUidBtn" class="btn btn-outline btn-sm">📋 Αντιγραφή UID</button>
+            </div>
+            <p style="color: var(--muted); font-size: 0.82rem; margin: 6px 0 0;">
+              Το UID χρειάζεται για την αρχική ρύθμιση (bootstrap) του super admin και για να σε προσθέσει κάποιος διαχειριστής ομάδας.
+            </p>
+          </div>
+        </details>
         <div id="bootstrapWarn" class="alert alert-error hidden" style="margin-top: 12px;"></div>
-        <button type="button" id="profileSignOutBtn" class="btn btn-outline btn-sm" style="margin-top: 8px;">Αποσύνδεση</button>
       </div>
 
+      <!-- Οι ομάδες μου: πρώτη και κύρια ενότητα -->
       <div class="card">
         <div class="section-header">
           <h2 style="margin:0;">🎄 Οι ομάδες μου</h2>
@@ -2117,9 +2165,14 @@
         <div id="myGroupsList"><p style="color: var(--muted);">Φόρτωση…</p></div>
       </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <h2 style="margin-top:0;">🎟️ Είσοδος με κωδικό πρόσκλησης</h2>
+      <!-- Ενέργειες: μία φόρμα ανοιχτή κάθε φορά -->
+      <div class="card">
+        <h2 style="margin-top:0;">Τι θέλεις να κάνεις;</h2>
+
+        <button type="button" class="home-action-btn" data-home-panel="claimPanel" aria-expanded="false" aria-controls="claimPanel">
+          <span>🎟️ Έχω κωδικό πρόσκλησης</span><span class="home-chevron" aria-hidden="true">▾</span>
+        </button>
+        <div id="claimPanel" class="home-panel hidden">
           <p style="color: var(--muted); font-size: 0.88rem;">Αν ο διοργανωτής σου έδωσε προσωπικό κωδικό πρόσκλησης, συμπλήρωσέ τον εδώ για να συνδεθεί η θέση σου με τον λογαριασμό σου.</p>
           <form id="claimForm">
             <div class="form-group">
@@ -2134,8 +2187,10 @@
           </form>
         </div>
 
-        <div class="card">
-          <h2 style="margin-top:0;">🙋 Εγγραφή σε ομάδα</h2>
+        <button type="button" class="home-action-btn" data-home-panel="joinPanel" aria-expanded="false" aria-controls="joinPanel">
+          <span>🙋 Εγγραφή σε ομάδα</span><span class="home-chevron" aria-hidden="true">▾</span>
+        </button>
+        <div id="joinPanel" class="home-panel hidden">
           <p style="color: var(--muted); font-size: 0.88rem;">Αν η ομάδα δέχεται εγγραφές, μπες απευθείας με τον κωδικό της ομάδας.</p>
           <form id="joinForm">
             <div class="form-group">
@@ -2163,49 +2218,52 @@
             <button type="submit" class="btn btn-secondary btn-full">🎄 Εγγραφή &amp; είσοδος στην ομάδα</button>
           </form>
         </div>
+
+        <button type="button" class="home-action-btn" data-home-panel="createGroupPanel" aria-expanded="false" aria-controls="createGroupPanel">
+          <span>✨ Νέα ομάδα</span><span class="home-chevron" aria-hidden="true">▾</span>
+        </button>
+        <div id="createGroupPanel" class="home-panel hidden">
+          <form id="createGroupForm">
+            <div class="grid-2">
+              <div class="form-group">
+                <label for="cgName">Όνομα ομάδας</label>
+                <input type="text" id="cgName" placeholder="π.χ. Secret Santa Γραφείου" required />
+              </div>
+              <div class="form-group">
+                <label for="cgCode">Κωδικός ομάδας (λατινικά, αριθμοί, - _)</label>
+                <input type="text" id="cgCode" placeholder="π.χ. OFFICE2026" required />
+              </div>
+              <div class="form-group">
+                <label for="cgBudget">Budget δώρου</label>
+                <input type="text" id="cgBudget" placeholder="π.χ. 20€" />
+              </div>
+              <div class="form-group">
+                <label for="cgLocation">Τοποθεσία ανταλλαγής</label>
+                <input type="text" id="cgLocation" placeholder="π.χ. Γραφείο, 2ος όροφος" />
+              </div>
+              <div class="form-group">
+                <label for="cgDrawDate">Ημερομηνία &amp; ώρα κλήρωσης</label>
+                <input type="datetime-local" id="cgDrawDate" />
+              </div>
+              <div class="form-group">
+                <label for="cgEventDate">Ημερομηνία &amp; ώρα ανταλλαγής</label>
+                <input type="datetime-local" id="cgEventDate" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="cgNotes">Σημειώσεις εκδήλωσης</label>
+              <textarea id="cgNotes" rows="2" placeholder="Πληροφορίες για τους συμμετέχοντες…"></textarea>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="cgAllowSelfRegister" checked />
+              <span>Να επιτρέπεται η ελεύθερη εγγραφή συμμετεχόντων με τον κωδικό ομάδας</span>
+            </label>
+            <button type="submit" class="btn btn-secondary btn-full" style="margin-top: 14px;">✨ Δημιουργία ομάδας</button>
+          </form>
+        </div>
       </div>
 
-      <div class="card">
-        <h2 style="margin-top:0;">✨ Δημιουργία νέας ομάδας</h2>
-        <form id="createGroupForm">
-          <div class="grid-2">
-            <div class="form-group">
-              <label for="cgName">Όνομα ομάδας</label>
-              <input type="text" id="cgName" placeholder="π.χ. Secret Santa Γραφείου" required />
-            </div>
-            <div class="form-group">
-              <label for="cgCode">Κωδικός ομάδας (λατινικά, αριθμοί, - _)</label>
-              <input type="text" id="cgCode" placeholder="π.χ. OFFICE2026" required />
-            </div>
-            <div class="form-group">
-              <label for="cgBudget">Budget δώρου</label>
-              <input type="text" id="cgBudget" placeholder="π.χ. 20€" />
-            </div>
-            <div class="form-group">
-              <label for="cgLocation">Τοποθεσία ανταλλαγής</label>
-              <input type="text" id="cgLocation" placeholder="π.χ. Γραφείο, 2ος όροφος" />
-            </div>
-            <div class="form-group">
-              <label for="cgDrawDate">Ημερομηνία &amp; ώρα κλήρωσης</label>
-              <input type="datetime-local" id="cgDrawDate" />
-            </div>
-            <div class="form-group">
-              <label for="cgEventDate">Ημερομηνία &amp; ώρα ανταλλαγής</label>
-              <input type="datetime-local" id="cgEventDate" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label for="cgNotes">Σημειώσεις εκδήλωσης</label>
-            <textarea id="cgNotes" rows="2" placeholder="Πληροφορίες για τους συμμετέχοντες…"></textarea>
-          </div>
-          <label class="checkbox-row">
-            <input type="checkbox" id="cgAllowSelfRegister" checked />
-            <span>Να επιτρέπεται η ελεύθερη εγγραφή συμμετεχόντων με τον κωδικό ομάδας</span>
-          </label>
-          <button type="submit" class="btn btn-secondary btn-full" style="margin-top: 14px;">✨ Δημιουργία ομάδας</button>
-        </form>
-      </div>
-
+      <!-- Super Admin: στο τέλος, ξεχωριστά -->
       <div id="superCard" class="card hidden">
         <div class="section-header">
           <h2 style="margin:0;">⭐ Super Admin — Όλες οι ομάδες</h2>
@@ -2213,23 +2271,25 @@
         </div>
         <div id="allGroupsList"><p style="color: var(--muted);">Φόρτωση…</p></div>
 
-        <div class="sub-panel" style="margin-top: 18px;">
-          <h3 style="margin-top:0;">🛠️ Εργαλείο μετάβασης (migration) παλιάς ομάδας</h3>
-          <p style="color: var(--muted); font-size: 0.88rem;">
-            Μετατρέπει παλιά ομάδα (χωρίς schemaVersion) στη νέα μορφή: δημιουργεί διαχειριστή, δημόσια/ιδιωτικά προφίλ και νέους κωδικούς πρόσκλησης για κάθε συμμετέχοντα, και κλείνει την ομάδα (closed) μέχρι να την ανοίξεις. Οι παλιές συνομιλίες μένουν ως αρχείο μόνο για διαχειριστές. Οι κωδικοί πρόσκλησης εμφανίζονται μόνο εδώ, μία φορά — αντίγραψέ τους.
-          </p>
-          <div class="form-group">
-            <label for="migrationGroupCode">Κωδικός ομάδας προς μετάβαση</label>
-            <div class="input-with-btn">
-              <input type="text" id="migrationGroupCode" placeholder="π.χ. OFFICE2026" />
-              <button type="button" id="runMigrationBtn" class="btn btn-dark btn-sm">▶️ Εκτέλεση μετάβασης</button>
+        <details id="migrationDetails" class="home-details" style="margin-top: 18px;">
+          <summary>🛠️ Εργαλείο μετάβασης παλιάς ομάδας</summary>
+          <div class="sub-panel" style="margin-top: 10px;">
+            <p style="color: var(--muted); font-size: 0.88rem;">
+              Μετατρέπει παλιά ομάδα (χωρίς schemaVersion) στη νέα μορφή: δημιουργεί διαχειριστή, δημόσια/ιδιωτικά προφίλ και νέους κωδικούς πρόσκλησης για κάθε συμμετέχοντα, και κλείνει την ομάδα (closed) μέχρι να την ανοίξεις. Οι παλιές συνομιλίες μένουν ως αρχείο μόνο για διαχειριστές. Οι κωδικοί πρόσκλησης εμφανίζονται μόνο εδώ, μία φορά — αντίγραψέ τους.
+            </p>
+            <div class="form-group">
+              <label for="migrationGroupCode">Κωδικός ομάδας προς μετάβαση</label>
+              <div class="input-with-btn">
+                <input type="text" id="migrationGroupCode" placeholder="π.χ. OFFICE2026" />
+                <button type="button" id="runMigrationBtn" class="btn btn-dark btn-sm">▶️ Εκτέλεση μετάβασης</button>
+              </div>
             </div>
+            <button type="button" id="reissueUnclaimedBtn" class="btn btn-outline btn-sm">
+              🎟️ Επανέκδοση κωδικών για μη συνδεδεμένους συμμετέχοντες (ήδη μεταβασμένη ομάδα)
+            </button>
+            <div id="migrationReport" style="margin-top: 14px;"></div>
           </div>
-          <button type="button" id="reissueUnclaimedBtn" class="btn btn-outline btn-sm">
-            🎟️ Επανέκδοση κωδικών για μη συνδεδεμένους συμμετέχοντες (ήδη μεταβασμένη ομάδα)
-          </button>
-          <div id="migrationReport" style="margin-top: 14px;"></div>
-        </div>
+        </details>
       </div>
     </div>
 
@@ -2939,6 +2999,24 @@ $("logoutBtn").addEventListener("click", doSignOut);
 $("profileSignOutBtn").addEventListener("click", doSignOut);
 $("copyUidBtn").addEventListener("click", () => { if (S.user) copyText(S.user.uid, "Το UID αντιγράφηκε! 📋"); });
 
+// Αρχική: οι τρεις ενέργειες ανοίγουν μία φόρμα κάθε φορά (accordion).
+document.querySelectorAll("[data-home-panel]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const panel = $(btn.getAttribute("data-home-panel"));
+    const willOpen = panel.classList.contains("hidden");
+    document.querySelectorAll("[data-home-panel]").forEach((b) => {
+      b.setAttribute("aria-expanded", "false");
+      $(b.getAttribute("data-home-panel")).classList.add("hidden");
+    });
+    if (willOpen) {
+      panel.classList.remove("hidden");
+      btn.setAttribute("aria-expanded", "true");
+      const first = panel.querySelector("input, textarea");
+      if (first) first.focus({ preventScroll: true });
+    }
+  });
+});
+
 onAuthStateChanged(auth, async (user) => {
   S.user = user;
   S.isSuper = !!user && user.uid === SUPER_ADMIN_UID;
@@ -2951,7 +3029,7 @@ onAuthStateChanged(auth, async (user) => {
     return;
   }
   $("profileName").textContent = user.displayName || "Χρήστης Secret Santa";
-  $("profileEmail").textContent = user.email ? "(" + user.email + ")" : "";
+  $("profileEmail").textContent = user.email || "";
   $("profileUid").value = user.uid;
   $("superBadge").classList.toggle("hidden", !S.isSuper);
   $("superCard").classList.toggle("hidden", !S.isSuper);
@@ -2979,7 +3057,7 @@ async function loadTemplates() {
 // ---------------- Αρχική: οι ομάδες μου ----------------
 function bootstrapWarning() {
   const el = $("bootstrapWarn");
-  el.textContent = "⚠️ Δεν μπόρεσα να φορτώσω δεδομένα (permission-denied). Αν οι κανόνες ασφαλείας δεν έχουν δημοσιευτεί ακόμη, αυτό είναι αναμενόμενο: αντίγραψε το UID σου παραπάνω για το bootstrap του super admin. Μπορείς να αποσυνδεθείς κανονικά.";
+  el.textContent = "⚠️ Δεν μπόρεσα να φορτώσω δεδομένα (permission-denied). Αν οι κανόνες ασφαλείας δεν έχουν δημοσιευτεί ακόμη, αυτό είναι αναμενόμενο: αντίγραψε το UID σου από τις «Λεπτομέρειες λογαριασμού» για το bootstrap του super admin. Μπορείς να αποσυνδεθείς κανονικά.";
   el.classList.remove("hidden");
 }
 
@@ -2989,7 +3067,7 @@ async function loadMyGroups() {
   try {
     const snap = await getDocs(collection(db, "userGroups", S.user.uid, "groups"));
     if (snap.empty) {
-      list.innerHTML = '<p style="color: var(--muted);">Δεν είσαι ακόμη σε καμία ομάδα. Μπες με κωδικό πρόσκλησης, εγγράψου σε ομάδα ή δημιούργησε δική σου παρακάτω. 🎄</p>';
+      list.innerHTML = '<div class="home-empty"><p>Δεν είσαι ακόμη σε καμία ομάδα. 🎄</p><p style="font-size:0.88rem;">Διάλεξε μία από τις επιλογές παρακάτω για να ξεκινήσεις.</p></div>';
       return;
     }
     const rows = [];
@@ -3008,14 +3086,19 @@ async function loadMyGroups() {
           { role: idx.role || "member", groupName: name, closed, updatedAt: Date.now() }, { merge: true }).catch(() => {});
       }
       const roleLabel = idx.role === "admin" ? "🛠️ Διαχειριστής" : idx.role === "super" ? "⭐ Super Admin" : "🎁 Συμμετέχων";
+      const info =
+        '<span class="my-group-info"><span class="my-group-name">' + esc(name) + '</span>' +
+        '<span class="my-group-meta"><span class="badge ' + (closed ? "badge-locked" : "badge-unlocked") + '">' + (closed ? "🔒 Κλειστή" : "Ανοιχτή") + '</span>' +
+        '<span>' + roleLabel + '</span><span class="code-pill">' + esc(code) + '</span>' +
+        (gone ? '<span>— η ομάδα δεν υπάρχει πια</span>' : denied ? '<span>— χωρίς πρόσβαση</span>' : "") +
+        "</span></span>";
       rows.push(
-        '<div class="broadcast-row"><div><strong>' + esc(name) + '</strong> <span class="code-pill">' + esc(code) + '</span> ' +
-        '<span class="badge ' + (closed ? "badge-locked" : "badge-unlocked") + '">' + (closed ? "🔒 Κλειστή" : "Ανοιχτή") + '</span> ' +
-        '<span style="color: var(--muted); font-size:0.82rem;">' + roleLabel + (gone ? " — η ομάδα δεν υπάρχει πια" : denied ? " — χωρίς πρόσβαση" : "") + '</span></div>' +
-        '<div style="display:flex; gap:6px;">' +
-        (gone || denied ? "" : '<button type="button" class="btn btn-primary btn-sm" data-enter-group="' + esc(code) + '">Είσοδος</button>') +
-        '<button type="button" class="btn btn-outline btn-sm" data-remove-index="' + esc(code) + '" title="Αφαίρεση από τη λίστα μου">✖</button>' +
-        "</div></div>"
+        '<div class="my-group-row">' +
+        (gone || denied
+          ? '<div class="my-group-main">' + info + "</div>"
+          : '<button type="button" class="my-group-main" data-enter-group="' + esc(code) + '" aria-label="Είσοδος στην ομάδα ' + esc(name) + '">' + info + '<span class="my-group-chevron" aria-hidden="true">›</span></button>') +
+        '<button type="button" class="btn btn-outline btn-sm my-group-remove" data-remove-index="' + esc(code) + '" title="Αφαίρεση από τη λίστα μου" aria-label="Αφαίρεση από τη λίστα μου">✖</button>' +
+        "</div>"
       );
     }
     list.innerHTML = rows.join("");
@@ -4449,7 +4532,9 @@ async function loadAllGroups() {
     list.querySelectorAll("[data-migrate-group]").forEach((b) =>
       b.addEventListener("click", () => {
         $("migrationGroupCode").value = b.getAttribute("data-migrate-group");
-        $("migrationGroupCode").scrollIntoView({ behavior: "smooth" });
+        const details = $("migrationDetails");
+        if (details) details.open = true;
+        (details || $("migrationGroupCode")).scrollIntoView({ behavior: "smooth" });
       }));
     list.querySelectorAll("[data-delete-group]").forEach((b) =>
       b.addEventListener("click", () => deleteGroup(b.getAttribute("data-delete-group"))));
