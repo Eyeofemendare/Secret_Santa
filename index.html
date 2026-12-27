@@ -2019,7 +2019,16 @@
       color: var(--muted); font-size: 0.82rem; }
     .my-group-chevron { flex-shrink: 0; font-size: 1.3rem; color: var(--muted); }
     .my-group-remove { flex-shrink: 0; align-self: center; }
+    .home-topbar-actions { display: flex; gap: 8px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+    .home-profile-panel { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
+    .view-header-actions { display: flex; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
+    .role-choice-btn { margin-top: 10px; padding: 16px; font-size: 1.05rem; }
+    .chat-new-badge { font-size: 0.72rem; vertical-align: middle; }
+    #adminNewMessageForm select, #adminNewMessageForm textarea { width: 100%; }
     @media (max-width: 680px) {
+      .home-topbar { flex-wrap: wrap; }
+      .home-topbar-actions { width: 100%; }
+      .home-topbar-actions .btn { flex: 1; }
       .home-topbar-card { padding: 14px; }
       .home-panel { padding: 14px; }
       .my-group-main { padding: 12px 14px; }
@@ -2138,7 +2147,26 @@
             <p class="home-user-name">👤 <strong id="profileName">—</strong> <span id="superBadge" class="badge badge-super hidden">⭐ Super Admin</span></p>
             <p id="profileEmail" class="home-user-email"></p>
           </div>
-          <button type="button" id="profileSignOutBtn" class="btn btn-outline btn-sm">Αποσύνδεση</button>
+          <div class="home-topbar-actions">
+            <button type="button" id="profileEditBtn" class="btn btn-outline btn-sm" aria-expanded="false" aria-controls="profileEditPanel">✏️ Το προφίλ μου</button>
+            <button type="button" id="profileSignOutBtn" class="btn btn-outline btn-sm">Αποσύνδεση</button>
+          </div>
+        </div>
+        <div id="profileEditPanel" class="home-profile-panel hidden">
+          <form id="profileEditForm">
+            <div class="form-group">
+              <label for="profileDisplayName">Όνομα λογαριασμού</label>
+              <input type="text" id="profileDisplayName" placeholder="Το όνομά σου" autocomplete="name" required />
+            </div>
+            <div class="form-group">
+              <label for="profileEmailReadonly">Email</label>
+              <input type="email" id="profileEmailReadonly" readonly />
+            </div>
+            <p style="color: var(--muted); font-size: 0.82rem; margin: 0 0 12px;">
+              Αυτό είναι το όνομα του λογαριασμού σου. Το όνομα και η wishlist που βλέπει κάθε ομάδα επεξεργάζονται μέσα στην ομάδα, στο «Το προφίλ &amp; η wishlist μου».
+            </p>
+            <button type="submit" class="btn btn-primary btn-full">💾 Αποθήκευση προφίλ</button>
+          </form>
         </div>
         <details id="accountDetails" class="home-details">
           <summary>Λεπτομέρειες λογαριασμού</summary>
@@ -2302,7 +2330,10 @@
         <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 18px;">
           Η σεζόν για αυτή την ομάδα ολοκληρώθηκε ή ο διοργανωτής την έκλεισε προσωρινά. Τα στοιχεία, οι κληρώσεις και οι συνομιλίες δεν είναι πλέον διαθέσιμα. Τα ξαναλέμε του χρόνου! 🎄
         </p>
-        <button type="button" id="closedBackBtn" class="btn btn-primary">⬅️ Επιστροφή στις ομάδες μου</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
+          <button type="button" id="closedSwitchAdminBtn" class="btn btn-gold hidden">🛠️ Είσοδος ως διαχειριστής</button>
+          <button type="button" id="closedBackBtn" class="btn btn-primary">⬅️ Επιστροφή στις ομάδες μου</button>
+        </div>
       </div>
     </div>
 
@@ -2315,7 +2346,10 @@
             <span id="pGroupCode" class="code-pill"></span>
             <span id="pDrawBadge" class="badge badge-pending"></span>
           </div>
-          <button type="button" id="pBackBtn" class="btn btn-outline btn-sm">⬅️ Οι ομάδες μου</button>
+          <div class="view-header-actions">
+            <button type="button" id="pSwitchAdminBtn" class="btn btn-gold btn-sm hidden">🛠️ Διαχείριση</button>
+            <button type="button" id="pBackBtn" class="btn btn-outline btn-sm">⬅️ Οι ομάδες μου</button>
+          </div>
         </div>
         <div id="pNorthPoleBanner" class="alert alert-info hidden"></div>
         <div id="pEventDetails" class="grid-2"></div>
@@ -2358,7 +2392,7 @@
           <div class="chat-switcher-tabs">
             <button type="button" class="chat-switch-btn" data-chat-tab="santa">🎅 Άγιος Βασίλης μου</button>
             <button type="button" class="chat-switch-btn" data-chat-tab="recipient">🎁 Παραλήπτης μου</button>
-            <button type="button" class="chat-switch-btn" data-chat-tab="organizer">🛠️ Διοργανωτής</button>
+            <button type="button" class="chat-switch-btn" data-chat-tab="organizer">🛠️ Διοργανωτής <span id="organizerChatBadge" class="chat-new-badge hidden" title="Νέο μήνυμα από τον διοργανωτή">🔴</span></button>
           </div>
           <p id="chatSubtitle" style="color: var(--muted); font-size: 0.85rem; margin: 0 0 8px;"></p>
           <div id="chatFeed" class="messages-feed"></div>
@@ -2381,7 +2415,10 @@
             <span id="aStatusBadge" class="badge badge-info"></span>
             <span id="aDrawBadge" class="badge badge-pending"></span>
           </div>
-          <button type="button" id="aBackBtn" class="btn btn-outline btn-sm">⬅️ Οι ομάδες μου</button>
+          <div class="view-header-actions">
+            <button type="button" id="aSwitchParticipantBtn" class="btn btn-gold btn-sm hidden">🎁 Συμμετέχων</button>
+            <button type="button" id="aBackBtn" class="btn btn-outline btn-sm">⬅️ Οι ομάδες μου</button>
+          </div>
         </div>
 
         <div class="grid-2">
@@ -2526,6 +2563,22 @@
 
       <div class="card">
         <h2 style="margin-top:0;">🛠️ Συνομιλίες με διοργανωτή</h2>
+        <form id="adminNewMessageForm" class="sub-panel" style="margin-bottom: 16px;">
+          <h3 style="margin-top:0;">✉️ Νέο μήνυμα σε συμμετέχοντα</h3>
+          <p style="color: var(--muted); font-size: 0.88rem; margin-top:0;">
+            Ξεκίνα εσύ τη συνομιλία: το μήνυμα θα εμφανιστεί στην καρτέλα «Διοργανωτής» του συμμετέχοντα.
+          </p>
+          <div class="form-group">
+            <label for="adminMsgParticipant">Συμμετέχων</label>
+            <select id="adminMsgParticipant" required></select>
+            <p id="adminMsgNote" style="color: var(--muted); font-size: 0.82rem; margin: 6px 0 0;"></p>
+          </div>
+          <div class="form-group">
+            <label for="adminMsgText">Μήνυμα</label>
+            <textarea id="adminMsgText" rows="3" maxlength="2000" placeholder="Γράψε το μήνυμά σου προς τον συμμετέχοντα…" required></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary">✉️ Αποστολή μηνύματος</button>
+        </form>
         <div class="grid-2">
           <div id="organizerThreadList" class="inbox-thread-list"></div>
           <div>
@@ -2680,6 +2733,17 @@
     </div>
   </div>
 
+  <!-- ============ MODAL: ΕΠΙΛΟΓΗ ΡΟΛΟΥ (συμμετέχων & διαχειριστής) ============ -->
+  <div id="roleChoiceModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2 id="roleChoiceTitle" style="margin-top:0;">Πώς θέλεις να μπεις;</h2>
+      <p style="color: var(--muted); font-size: 0.9rem;">Είσαι και συμμετέχων και διαχειριστής σε αυτή την ομάδα. Διάλεξε με ποια ιδιότητα θέλεις να μπεις τώρα — μπορείς να αλλάξεις όποτε θέλεις από μέσα.</p>
+      <button type="button" id="roleChoiceParticipantBtn" class="btn btn-primary btn-full role-choice-btn">🎁 Ως συμμετέχων</button>
+      <button type="button" id="roleChoiceAdminBtn" class="btn btn-gold btn-full role-choice-btn">🛠️ Ως διαχειριστής</button>
+      <button type="button" id="roleChoiceCancelBtn" class="btn btn-outline btn-full role-choice-btn">⬅️ Πίσω στις ομάδες μου</button>
+    </div>
+  </div>
+
   <!-- ============ MODAL: ΕΠΙΒΕΒΑΙΩΣΗ ============ -->
   <div id="confirmModal" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -2740,7 +2804,7 @@ const S = {
   user: null,
   isSuper: false,
   templates: { ...DEFAULT_TEMPLATES },
-  current: null, // {code, group, role:'admin'|'participant', pid, pub, priv}
+  current: null, // {code, group, role:'admin'|'participant', isAdmin, isParticipant, pid, pub, priv}
   groupUnsub: null,
   viewUnsubs: [],
   presenceTimer: null,
@@ -2932,6 +2996,7 @@ function teardownGroupListeners() {
 function exitToHome() {
   teardownGroupListeners();
   S.current = null;
+  $("organizerChatBadge").classList.add("hidden");
   showView("homeView");
   loadMyGroups();
   if (S.isSuper) loadAllGroups();
@@ -2999,6 +3064,31 @@ $("logoutBtn").addEventListener("click", doSignOut);
 $("profileSignOutBtn").addEventListener("click", doSignOut);
 $("copyUidBtn").addEventListener("click", () => { if (S.user) copyText(S.user.uid, "Το UID αντιγράφηκε! 📋"); });
 
+// Προφίλ λογαριασμού: εμφάνιση/επεξεργασία ονόματος (Firebase Auth displayName).
+function fillProfilePanel() {
+  if (!S.user) return;
+  $("profileDisplayName").value = S.user.displayName || "";
+  $("profileEmailReadonly").value = S.user.email || "";
+}
+$("profileEditBtn").addEventListener("click", () => {
+  const panel = $("profileEditPanel");
+  const willOpen = panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", !willOpen);
+  $("profileEditBtn").setAttribute("aria-expanded", willOpen ? "true" : "false");
+  if (willOpen) { fillProfilePanel(); $("profileDisplayName").focus({ preventScroll: true }); }
+});
+$("profileEditForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!S.user) return;
+  const name = $("profileDisplayName").value.trim();
+  if (!name) { showAlert("Συμπλήρωσε όνομα λογαριασμού.", "error"); return; }
+  try {
+    await updateProfile(S.user, { displayName: name });
+    $("profileName").textContent = name;
+    showAlert("Το προφίλ σου αποθηκεύτηκε! 💾", "success");
+  } catch (err) { showAlert(friendlyError(err), "error"); }
+});
+
 // Αρχική: οι τρεις ενέργειες ανοίγουν μία φόρμα κάθε φορά (accordion).
 document.querySelectorAll("[data-home-panel]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -3031,6 +3121,9 @@ onAuthStateChanged(auth, async (user) => {
   $("profileName").textContent = user.displayName || "Χρήστης Secret Santa";
   $("profileEmail").textContent = user.email || "";
   $("profileUid").value = user.uid;
+  $("profileEditPanel").classList.add("hidden");
+  $("profileEditBtn").setAttribute("aria-expanded", "false");
+  fillProfilePanel();
   $("superBadge").classList.toggle("hidden", !S.isSuper);
   $("superCard").classList.toggle("hidden", !S.isSuper);
   $("bootstrapWarn").classList.add("hidden");
@@ -3164,7 +3257,7 @@ $("createGroupForm").addEventListener("submit", async (e) => {
     showAlert("Η ομάδα «" + group.name + "» δημιουργήθηκε! 🎉", "success");
     e.target.reset();
     $("cgAllowSelfRegister").checked = true;
-    enterGroup(code);
+    enterGroup(code, "admin");
   } catch (err) { showAlert(friendlyError(err), "error"); }
 });
 
@@ -3184,7 +3277,7 @@ $("claimForm").addEventListener("submit", async (e) => {
     if (group.schemaVersion !== 2) { showAlert("Αυτή η ομάδα δεν έχει μεταβεί ακόμη στη νέα μορφή. Επικοινώνησε με τον διοργανωτή.", "error"); return; }
     if (group.closed) { showAlert("Η ομάδα είναι κλειστή και δεν δέχεται νέες συνδέσεις θέσεων.", "error"); return; }
     const memberSnap = await getDoc(doc(db, "groups", code, "members", S.user.uid));
-    if (memberSnap.exists()) { showAlert("Είσαι ήδη μέλος αυτής της ομάδας.", "info"); enterGroup(code); return; }
+    if (memberSnap.exists()) { showAlert("Είσαι ήδη μέλος αυτής της ομάδας.", "info"); enterGroup(code, "participant"); return; }
     const hash = await inviteHash(code, inviteCode);
     const invSnap = await getDoc(doc(db, "groups", code, "invites", hash));
     if (!invSnap.exists()) { showAlert("Ο κωδικός πρόσκλησης δεν είναι έγκυρος (ή έχει ήδη χρησιμοποιηθεί).", "error"); return; }
@@ -3200,7 +3293,7 @@ $("claimForm").addEventListener("submit", async (e) => {
     await batch.commit();
     showAlert("Η θέση σου συνδέθηκε με τον λογαριασμό σου! 🎁", "success");
     e.target.reset();
-    enterGroup(code);
+    enterGroup(code, "participant");
   } catch (err) { showAlert(friendlyError(err), "error"); }
 });
 
@@ -3217,7 +3310,7 @@ $("joinForm").addEventListener("submit", async (e) => {
     if (!group.allowSelfRegister) { showAlert("Η ομάδα δεν δέχεται ελεύθερες εγγραφές. Ζήτα κωδικό πρόσκλησης από τον διοργανωτή.", "error"); return; }
     if (group.drawCompleted) { showAlert("Η κλήρωση έχει ήδη γίνει, δεν γίνονται νέες εγγραφές.", "error"); return; }
     const memberSnap = await getDoc(doc(db, "groups", code, "members", S.user.uid));
-    if (memberSnap.exists()) { showAlert("Είσαι ήδη μέλος αυτής της ομάδας.", "info"); enterGroup(code); return; }
+    if (memberSnap.exists()) { showAlert("Είσαι ήδη μέλος αυτής της ομάδας.", "info"); enterGroup(code, "participant"); return; }
     const pid = randomId();
     const batch = writeBatch(db);
     batch.set(doc(db, "groups", code, "participants", pid), {
@@ -3235,12 +3328,30 @@ $("joinForm").addEventListener("submit", async (e) => {
       { role: "member", groupName: group.name || code, closed: false, updatedAt: Date.now() });
     await batch.commit();
     showAlert("Καλώς ήρθες στην ομάδα! 🎄", "success");
-    enterGroup(code);
+    enterGroup(code, "participant");
   } catch (err) { showAlert(friendlyError(err), "error"); }
 });
 
 // ---------------- Είσοδος σε ομάδα ----------------
-async function enterGroup(code) {
+// Διπλός ρόλος (συμμετέχων + διαχειριστής/super): ρωτάμε πώς θέλει να μπει.
+let roleChoiceResolve = null;
+function chooseRole(groupName) {
+  return new Promise((resolve) => {
+    roleChoiceResolve = resolve;
+    $("roleChoiceTitle").textContent = "Πώς θέλεις να μπεις στην ομάδα «" + groupName + "»;";
+    $("roleChoiceModal").classList.remove("hidden");
+  });
+}
+function closeRoleChoice(role) {
+  $("roleChoiceModal").classList.add("hidden");
+  if (roleChoiceResolve) { const r = roleChoiceResolve; roleChoiceResolve = null; r(role); }
+}
+$("roleChoiceParticipantBtn").addEventListener("click", () => closeRoleChoice("participant"));
+$("roleChoiceAdminBtn").addEventListener("click", () => closeRoleChoice("admin"));
+$("roleChoiceCancelBtn").addEventListener("click", () => closeRoleChoice(null));
+
+// preferredRole: 'participant' | 'admin' | null (null = ρώτα αν υπάρχει διπλός ρόλος)
+async function enterGroup(code, preferredRole = null) {
   if (!S.user) return;
   code = normalizeGroupCode(code);
   teardownGroupListeners();
@@ -3253,15 +3364,15 @@ async function enterGroup(code) {
       exitToHome(); return;
     }
     let isAdmin = S.isSuper;
-    let member = null;
     if (!isAdmin) {
       const adminSnap = await getDoc(doc(db, "groups", code, "admins", S.user.uid)).catch(() => null);
       isAdmin = !!(adminSnap && adminSnap.exists());
     }
-    if (!isAdmin) {
-      const memberSnap = await getDoc(doc(db, "groups", code, "members", S.user.uid)).catch(() => null);
-      if (memberSnap && memberSnap.exists()) member = memberSnap.data();
-    }
+    // Πάντα ελέγχουμε και συμμετοχή, ώστε ο διπλός ρόλος να μπορεί να διαλέξει.
+    let member = null;
+    const memberSnap = await getDoc(doc(db, "groups", code, "members", S.user.uid)).catch(() => null);
+    if (memberSnap && memberSnap.exists()) member = memberSnap.data();
+    const isParticipant = !!member;
     if (!isAdmin && !member) {
       showAlert("Δεν είσαι ακόμη μέλος της ομάδας «" + (group.name || code) + "». Μπες με κωδικό πρόσκλησης ή κάνε εγγραφή παρακάτω.", "info");
       $("claimGroupCode").value = code;
@@ -3269,11 +3380,21 @@ async function enterGroup(code) {
       exitToHome();
       return;
     }
-    S.current = { code, group, role: isAdmin ? "admin" : "participant", pid: member ? member.participantId : null, pub: null, priv: null };
+    let role = null;
+    if (preferredRole === "admin" && isAdmin) role = "admin";
+    else if (preferredRole === "participant" && isParticipant) role = "participant";
+    else if (isAdmin && isParticipant) role = await chooseRole(group.name || code);
+    else role = isAdmin ? "admin" : "participant";
+    if (!role) { exitToHome(); return; } // ακύρωση στην επιλογή ρόλου
+    S.current = {
+      code, group, role, isAdmin, isParticipant,
+      pid: member ? member.participantId : null, pub: null, priv: null
+    };
     S.lastNorthPoleSeen = "";
+    $("organizerChatBadge").classList.add("hidden");
     upsertMyIndex(code, S.isSuper ? "super" : isAdmin ? "admin" : "member", group);
     watchGroupDoc();
-    if (isAdmin) {
+    if (role === "admin") {
       showView("adminView");
       initAdminDashboard();
     } else if (group.closed) {
@@ -3293,12 +3414,17 @@ function showClosedCard(group) {
   teardownGroupListeners();
   // Κρατάμε listener στο group doc ώστε αν ανοίξει ξανά να το δει ο χρήστης με ανανέωση.
   $("closedGroupName").textContent = "«" + (group.name || S.current.code) + "» (" + S.current.code + ")";
+  $("closedSwitchAdminBtn").classList.toggle("hidden", !(S.current && S.current.isAdmin));
   showView("closedView");
   watchGroupDoc();
 }
 $("closedBackBtn").addEventListener("click", exitToHome);
 $("pBackBtn").addEventListener("click", exitToHome);
 $("aBackBtn").addEventListener("click", exitToHome);
+// Εναλλαγή ρόλου μέσα στην ομάδα (διπλός ρόλος), χωρίς νέα ερώτηση.
+$("pSwitchAdminBtn").addEventListener("click", () => { if (S.current) enterGroup(S.current.code, "admin"); });
+$("aSwitchParticipantBtn").addEventListener("click", () => { if (S.current) enterGroup(S.current.code, "participant"); });
+$("closedSwitchAdminBtn").addEventListener("click", () => { if (S.current) enterGroup(S.current.code, "admin"); });
 
 function watchGroupDoc() {
   if (!S.current) return;
@@ -3355,6 +3481,7 @@ $("closeNorthPoleModalBtn").addEventListener("click", () => $("northPoleModal").
 // ---------------- Συμμετέχων ----------------
 function renderParticipantHeader() {
   const g = S.current.group;
+  $("pSwitchAdminBtn").classList.toggle("hidden", !S.current.isAdmin);
   $("pGroupName").textContent = "🎄 " + (g.name || S.current.code);
   $("pGroupCode").textContent = S.current.code;
   const badge = $("pDrawBadge");
@@ -3393,6 +3520,7 @@ async function initParticipantDashboard() {
     $("pEmail").value = S.current.priv.email || "";
     await renderAssignment(false);
     startPresence();
+    checkOrganizerBadge();
     openChatTab(S.chat.tab || "santa");
   } catch (err) {
     if (isPermDenied(err)) {
@@ -3557,8 +3685,27 @@ const CHAT_SUBTITLES = {
   organizer: "Μίλα με τον διοργανωτή της ομάδας (βλέπει το όνομά σου)."
 };
 
+// Σήμα 🔴 στην καρτέλα διοργανωτή αν το τελευταίο μήνυμα είναι δικό του
+// (π.χ. ξεκίνησε εκείνος τη συνομιλία) και δεν την έχουμε ανοιχτή.
+async function checkOrganizerBadge() {
+  const badge = $("organizerChatBadge");
+  if (!S.current || !S.current.pid) { badge.classList.add("hidden"); return; }
+  const { code, pid } = S.current;
+  try {
+    const snap = await getDocs(query(
+      collection(db, "groups", code, "threads", "org_" + pid, "messages"),
+      orderBy("createdAt", "desc"), limit(1)));
+    if (!S.current || S.current.code !== code || S.current.pid !== pid) return;
+    const latest = snap.empty ? null : snap.docs[0].data();
+    const fromOrganizer = !!latest && latest.senderUid !== S.user.uid &&
+      (latest.senderRole === "organizer" || latest.senderRole === "admin");
+    badge.classList.toggle("hidden", !(fromOrganizer && S.chat.tab !== "organizer"));
+  } catch (_) { badge.classList.add("hidden"); }
+}
+
 async function openChatTab(tab) {
   S.chat.tab = tab;
+  if (tab === "organizer") $("organizerChatBadge").classList.add("hidden");
   document.querySelectorAll("[data-chat-tab]").forEach((b) =>
     b.classList.toggle("active", b.getAttribute("data-chat-tab") === tab));
   $("chatSubtitle").textContent = CHAT_SUBTITLES[tab];
@@ -3657,6 +3804,7 @@ $("chatForm").addEventListener("submit", async (e) => {
 // ---------------- Διαχειριστής ----------------
 function renderAdminHeader() {
   const g = S.current.group;
+  $("aSwitchParticipantBtn").classList.toggle("hidden", !S.current.isParticipant);
   $("aGroupName").textContent = "🛠️ " + (g.name || S.current.code);
   $("aGroupCode").textContent = S.current.code;
   const st = $("aStatusBadge");
@@ -3718,11 +3866,11 @@ function initAdminDashboard() {
   const onErr = (err) => { if (isPermDenied(err)) bootstrapWarning(); };
   S.viewUnsubs.push(onSnapshot(collection(db, "groups", code, "participants"), (snap) => {
     S.admin.participants = new Map(snap.docs.map((d) => [d.id, d.data()]));
-    renderParticipantsTable(); renderExclusions(); renderSpoilers(); updateDrawReadiness(); renderOrganizerThreads();
+    renderParticipantsTable(); renderExclusions(); renderSpoilers(); updateDrawReadiness(); renderOrganizerThreads(); renderAdminMsgParticipants();
   }, onErr));
   S.viewUnsubs.push(onSnapshot(collection(db, "groups", code, "private"), (snap) => {
     S.admin.privates = new Map(snap.docs.map((d) => [d.id, d.data()]));
-    renderParticipantsTable(); renderSpoilers(); updateDrawReadiness();
+    renderParticipantsTable(); renderSpoilers(); updateDrawReadiness(); renderAdminMsgParticipants();
     scheduleRepair();
   }, onErr));
   S.viewUnsubs.push(onSnapshot(doc(db, "groups", code, "adminOnly", "state"), (snap) => {
@@ -4269,12 +4417,68 @@ function renderSpoilers() {
 }
 
 // ---- Συνομιλίες διοργανωτή (admin) ----
+// Λίστα συμμετεχόντων για νέο μήνυμα: μόνο όσοι έχουν συνδέσει λογαριασμό.
+function renderAdminMsgParticipants() {
+  const select = $("adminMsgParticipant");
+  if (!select) return;
+  const previous = select.value;
+  const rows = participantRows();
+  let unclaimed = 0;
+  select.innerHTML = '<option value="">— Επίλεξε συμμετέχοντα —</option>' + rows.map(({ pid, pub, priv }) => {
+    const claimed = !!priv.authUid;
+    if (!claimed) unclaimed++;
+    return '<option value="' + esc(pid) + '"' + (claimed ? "" : " disabled") + ">" +
+      esc(pub.name || "Συμμετέχων") + (claimed ? "" : " (δεν έχει συνδεθεί ακόμη)") + "</option>";
+  }).join("");
+  if (previous && rows.some(({ pid, priv }) => pid === previous && priv.authUid)) select.value = previous;
+  $("adminMsgNote").textContent = unclaimed
+    ? "Όσοι γράφουν «δεν έχει συνδεθεί ακόμη» πρέπει πρώτα να μπουν με τον κωδικό πρόσκλησής τους για να λάβουν μήνυμα εδώ."
+    : "";
+}
+
+// Ο admin ξεκινά συνομιλία διοργανωτή πριν γράψει ο συμμετέχων.
+$("adminNewMessageForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!S.current || S.current.role !== "admin") return;
+  const code = S.current.code;
+  const pid = $("adminMsgParticipant").value;
+  const text = $("adminMsgText").value.trim();
+  if (!pid) { showAlert("Επίλεξε συμμετέχοντα.", "error"); return; }
+  const priv = S.admin.privates.get(pid) || {};
+  if (!priv.authUid) {
+    showAlert("Αυτός ο συμμετέχων δεν έχει συνδέσει ακόμη τον λογαριασμό του με τον κωδικό πρόσκλησης.", "error");
+    return;
+  }
+  if (!text) { showAlert("Γράψε ένα μήνυμα.", "error"); return; }
+  if (text.length > 2000) { showAlert("Το μήνυμα είναι πολύ μεγάλο (μέχρι 2000 χαρακτήρες).", "error"); return; }
+  const threadId = "org_" + pid;
+  const threadRef = doc(db, "groups", code, "threads", threadId);
+  try {
+    const snap = await getDoc(threadRef);
+    if (!snap.exists()) {
+      await setDoc(threadRef, {
+        kind: "organizer", memberUids: [priv.authUid], organizerParticipantId: pid,
+        typing: {}, createdAt: serverTimestamp()
+      });
+    } else if (!(snap.data().memberUids || []).includes(priv.authUid)) {
+      await updateDoc(threadRef, { memberUids: [...(snap.data().memberUids || []), priv.authUid] });
+    }
+    await addDoc(collection(db, "groups", code, "threads", threadId, "messages"), {
+      senderUid: S.user.uid, senderRole: "organizer", text, createdAt: serverTimestamp()
+    });
+    $("adminMsgText").value = "";
+    const name = (S.admin.participants.get(pid) || {}).name || "συμμετέχοντα";
+    showAlert("Το μήνυμα στάλθηκε στον/στην " + name + ". ✉️", "success");
+    openOrganizerThread(threadId);
+  } catch (err) { showAlert(friendlyError(err), "error"); }
+});
+
 function renderOrganizerThreads() {
   const list = $("organizerThreadList");
   if (!list) return;
   const threads = S.admin.organizerThreads;
   if (!threads.length) {
-    list.innerHTML = '<p style="color: var(--muted); font-size:0.88rem;">Κανένας συμμετέχων δεν έχει γράψει στον διοργανωτή ακόμη.</p>';
+    list.innerHTML = '<p style="color: var(--muted); font-size:0.88rem;">Καμία συνομιλία ακόμη. Μπορείς να ξεκινήσεις εσύ με «Νέο μήνυμα σε συμμετέχοντα» παραπάνω.</p>';
     return;
   }
   list.innerHTML = threads.map((t) => {
@@ -4291,7 +4495,9 @@ function openOrganizerThread(threadId) {
   S.admin.orgThreadId = threadId;
   renderOrganizerThreads();
   const thread = S.admin.organizerThreads.find((t) => t.id === threadId);
-  const name = thread ? (S.admin.participants.get(thread.organizerParticipantId) || {}).name : "";
+  const orgPid = thread ? thread.organizerParticipantId
+    : (threadId.startsWith("org_") ? threadId.slice(4) : null);
+  const name = orgPid ? (S.admin.participants.get(orgPid) || {}).name : "";
   $("organizerChatTitle").textContent = "Συνομιλία με: " + (name || "συμμετέχων");
   if (S.admin.orgUnsubMsgs) S.admin.orgUnsubMsgs();
   if (S.admin.orgUnsubThread) S.admin.orgUnsubThread();
