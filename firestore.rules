@@ -1,0 +1,409 @@
+rules_version = '2';
+
+// Secret Santa Auth v2 — Firestore security rules (see SPEC.md in this folder).
+// NOT deployed by this build. Spark plan, no Cloud Functions: every
+// authorisation decision below is made here, from Firebase Auth uids only.
+//
+// Super admin is a single hard-coded uid. The placeholder below matches
+// nobody; it is replaced with Marios's real uid at bootstrap, before deploy.
+// Legacy groups (no schemaVersion: 2, may still contain adminCode) are
+// readable/writable ONLY by the super admin, so a legacy adminCode can never
+// leak to a signed-in user, a group admin, or a member.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function isSuper() {
+      return signedIn() && uid() == 'wjhNU9ZfuXSrkTgKpFJuxaSlmzf2';
+    }
+
+    function groupPath(code) {
+      return /databases/$(database)/documents/groups/$(code);
+    }
+
+    function groupExists(code) {
+      return exists(groupPath(code));
+    }
+
+    function groupData(code) {
+      return get(groupPath(code)).data;
+    }
+
+    function isV2(code) {
+      return groupExists(code) && groupData(code).get('schemaVersion', 0) == 2;
+    }
+
+    // Closed groups deny participants everything except the group doc itself
+    // and their own members doc. A missing `closed` (legacy doc) counts as
+    // closed: fail shut.
+    function groupOpen(code) {
+      return isV2(code) && groupData(code).get('closed', true) == false;
+    }
+
+    function selfRegisterOpen(code) {
+      return groupOpen(code)
+        && groupData(code).get('allowSelfRegister', false) == true
+        && groupData(code).get('drawCompleted', true) == false;
+    }
+
+    // Group-admin / member status only counts in a v2 group. In a legacy
+    // group the only actor is the super admin (migration), even if an
+    // admins/{uid} doc was already written by an interrupted migration.
+    function isAdmin(code) {
+      return signedIn() && isV2(code)
+        && exists(/databases/$(database)/documents/groups/$(code)/admins/$(uid()));
+    }
+
+    function isMember(code) {
+      return signedIn() && isV2(code)
+        && exists(/databases/$(database)/documents/groups/$(code)/members/$(uid()));
+    }
+
+    function isAdminOrSuper(code) {
+      return isSuper() || isAdmin(code);
+    }
+
+    function myParticipantId(code) {
+      return get(/databases/$(database)/documents/groups/$(code)/members/$(uid())).data.participantId;
+    }
+
+    function myPrivateData(code) {
+      return get(/databases/$(database)/documents/groups/$(code)/private/$(myParticipantId(code))).data;
+    }
+
+    function keysOnly(allowed) {
+      return request.resource.data.keys().hasOnly(allowed);
+    }
+
+    function changedOnly(allowed) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowed);
+    }
+
+    // Fields that must never appear in a v2 group doc.
+    function noForbiddenGroupFields() {
+      return !request.resource.data.keys().hasAny(['adminCode', 'adminEmail', 'exclusions']);
+    }
+
+    function validGroupShape(code) {
+      return keysOnly(['name', 'code', 'budget', 'drawDate', 'eventDate',
+                       'eventLocation', 'eventNotes', 'allowSelfRegister',
+                       'closed', 'closedAt', 'drawCompleted', 'northPoleAlert',
+                       'schemaVersion', 'createdByUid', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['name', 'code', 'allowSelfRegister',
+                       'closed', 'drawCompleted', 'schemaVersion', 'createdByUid',
+                       'createdAt'])
+        && request.resource.data.code == code
+        && noForbiddenGroupFields();
+    }
+
+    // ---------- groups/{code} : member-visible metadata only ----------
+
+    match /groups/{code} {
+      // Any signed-in user may read a v2 group doc (name / closed state
+      // before join or claim; metadata is non-sensitive). Legacy docs:
+      // super only, because they may contain adminCode.
+      allow get: if isSuper()
+        || (signedIn() && resource.data.get('schemaVersion', 0) == 2);
+      allow list: if isSuper();
+      allow create: if signedIn()
+        && validGroupShape(code)
+        && request.resource.data.createdByUid == uid()
+        && request.resource.data.schemaVersion == 2
+        && request.resource.data.closed == false;
+      // Admins may edit metadata / toggle closed, but may not rewrite the
+      // group's identity. The super admin is exempt from the immutability
+      // checks so migration can overwrite a legacy doc (adding
+      // schemaVersion/createdByUid, setting closed: true) in place.
+      allow update: if validGroupShape(code)
+        && (isSuper()
+            || (isAdmin(code)
+                && request.resource.data.schemaVersion == resource.data.schemaVersion
+                && request.resource.data.createdByUid == resource.data.createdByUid));
+      allow delete: if isSuper();
+    }
+
+    // ---------- groups/{code}/admins/{adminUid} ----------
+
+    match /groups/{code}/admins/{adminUid} {
+      allow get: if isAdminOrSuper(code)
+        || (signedIn() && isV2(code) && adminUid == uid());
+      allow list: if isAdminOrSuper(code);
+      // Super (incl. migration on a legacy group), an existing admin adding
+      // another admin, or the group-creator bootstrap: the group doc is
+      // created in the same batch (it does not exist yet, so a creator who
+      // was later removed as admin cannot re-add themselves this way) and
+      // names this uid as its creator.
+      allow create: if keysOnly(['addedBy', 'addedAt'])
+        && (isSuper() && groupExists(code)
+            || isAdmin(code)
+            || (signedIn() && adminUid == uid()
+                && !groupExists(code)
+                && existsAfter(groupPath(code))
+                && getAfter(groupPath(code)).data.createdByUid == uid()
+                && getAfter(groupPath(code)).data.schemaVersion == 2));
+      allow update: if isSuper() && keysOnly(['addedBy', 'addedAt']);
+      // An admin may remove other admins, never themselves, and never the
+      // super admin's admins doc. Super may remove anyone.
+      allow delete: if isSuper()
+        || (isAdmin(code) && adminUid != uid()
+            && adminUid != 'wjhNU9ZfuXSrkTgKpFJuxaSlmzf2');
+    }
+
+    // ---------- groups/{code}/members/{memberUid} ----------
+
+    match /groups/{code}/members/{memberUid} {
+      // Own members doc stays readable in a closed group (closed card UI).
+      allow get: if isAdminOrSuper(code)
+        || (signedIn() && isV2(code) && memberUid == uid());
+      allow list: if isAdminOrSuper(code);
+      // Joining is only ever part of a claim or self-register batch: after
+      // the batch, private/{participantId} must belong to this uid, and
+      // before the batch that private doc either did not exist
+      // (self-register; its own create rule checks allowSelfRegister /
+      // drawCompleted) or was unclaimed (claim; its own update rule checks
+      // the invite hash). This stops a removed member re-joining alone
+      // while their private doc still names them.
+      allow create: if signedIn() && memberUid == uid()
+        && keysOnly(['participantId', 'joinedAt'])
+        && groupOpen(code)
+        && existsAfter(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId))
+        && getAfter(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId)).data.authUid == uid()
+        && (!exists(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId))
+            || get(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId)).data.get('authUid', null) == null);
+      allow update: if isAdminOrSuper(code)
+        && keysOnly(['participantId', 'joinedAt']);
+      allow delete: if isAdminOrSuper(code)
+        || (signedIn() && memberUid == uid());
+    }
+
+    // ---------- groups/{code}/participants/{participantId} : PUBLIC profile ----------
+
+    match /groups/{code}/participants/{participantId} {
+      // Public profiles are member-visible only while the group is open.
+      // Exactly {name, wishlist, lastSeenAt}: phone/email/assignment data
+      // must never be written here.
+      allow get, list: if isAdminOrSuper(code)
+        || (isMember(code) && groupOpen(code));
+      allow create: if keysOnly(['name', 'wishlist', 'lastSeenAt'])
+        && (isAdminOrSuper(code) && groupExists(code)
+            || (signedIn() && selfRegisterOpen(code)
+                && existsAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid()))
+                && getAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid())).data.participantId == participantId));
+      allow update: if keysOnly(['name', 'wishlist', 'lastSeenAt'])
+        && (isAdminOrSuper(code)
+            || (isMember(code) && groupOpen(code)
+                && myParticipantId(code) == participantId
+                && changedOnly(['name', 'wishlist', 'lastSeenAt'])));
+      allow delete: if isAdminOrSuper(code);
+    }
+
+    // ---------- groups/{code}/private/{participantId} : PRIVATE ----------
+
+    match /groups/{code}/private/{participantId} {
+      function privateKeysOnly() {
+        return keysOnly(['authUid', 'phone', 'email', 'assignedToId',
+                         'assignedToName', 'assignedToUid', 'santaUid',
+                         'santaThreadId', 'recipientThreadId', 'revealedAt',
+                         'emailSent', 'selfRegistered', 'inviteId', 'claimedAt',
+                         'createdAt']);
+      }
+
+      allow get: if isAdminOrSuper(code)
+        || (isMember(code) && groupOpen(code)
+            && resource.data.get('authUid', null) == uid());
+      allow list: if isAdminOrSuper(code);
+      // Admin/super create freely (adding a participant, migration).
+      // Self-register: own uid, no assignment smuggled in, group open +
+      // allowSelfRegister + draw not completed, and the same batch must
+      // create members/{uid} pointing at this participantId.
+      allow create: if privateKeysOnly()
+        && (isAdminOrSuper(code) && groupExists(code)
+            || (signedIn() && selfRegisterOpen(code)
+                && request.resource.data.get('authUid', null) == uid()
+                && request.resource.data.get('assignedToId', null) == null
+                && request.resource.data.get('assignedToName', null) == null
+                && request.resource.data.get('assignedToUid', null) == null
+                && request.resource.data.get('santaUid', null) == null
+                && request.resource.data.get('inviteId', null) == null
+                && existsAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid()))
+                && getAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid())).data.participantId == participantId));
+      allow update: if privateKeysOnly()
+        && (isAdminOrSuper(code)
+            // Claim: unclaimed -> this uid, presenting an invite hash whose
+            // invites doc names this participant, in a batch that also
+            // creates members/{uid} for this participant and deletes the
+            // invite (single use). Only the three claim fields may change,
+            // so a claimant cannot touch their assignment.
+            || (signedIn() && groupOpen(code)
+                && resource.data.get('authUid', null) == null
+                && request.resource.data.authUid == uid()
+                && changedOnly(['authUid', 'inviteId', 'claimedAt'])
+                && request.resource.data.inviteId is string
+                && exists(/databases/$(database)/documents/groups/$(code)/invites/$(request.resource.data.inviteId))
+                && get(/databases/$(database)/documents/groups/$(code)/invites/$(request.resource.data.inviteId)).data.participantId == participantId
+                && !existsAfter(/databases/$(database)/documents/groups/$(code)/invites/$(request.resource.data.inviteId))
+                && existsAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid()))
+                && getAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid())).data.participantId == participantId)
+            // Owner, open group: contact details and chat/reveal bookkeeping
+            // only. Assignment fields are admin-only.
+            || (isMember(code) && groupOpen(code)
+                && resource.data.get('authUid', null) == uid()
+                && changedOnly(['phone', 'email', 'revealedAt',
+                                'santaThreadId', 'recipientThreadId'])));
+      allow delete: if isAdminOrSuper(code);
+    }
+
+    // ---------- groups/{code}/invites/{inviteHash} ----------
+    // inviteHash = sha256hex("secret-santa-invite:v2:{groupCode}:{NORMALIZED_CODE}")
+    // The plaintext code is an 80-bit capability, shown once, never stored.
+
+    match /groups/{code}/invites/{inviteHash} {
+      // Knowing the hash (i.e. the code) is the capability to look it up,
+      // but only in a v2 group: during migration the group is still legacy
+      // and super-only. Listing is admin/super only, so hashes cannot be
+      // enumerated.
+      allow get: if isSuper() || (signedIn() && isV2(code));
+      allow list: if isAdminOrSuper(code);
+      allow create: if keysOnly(['participantId', 'createdBy', 'createdAt'])
+        && request.resource.data.createdBy == uid()
+        && isAdminOrSuper(code) && groupExists(code);
+      allow update: if false;
+      // Admin/super, or the claimant deleting the invite they just used in
+      // the claim batch (after the batch, that participant is theirs).
+      allow delete: if isAdminOrSuper(code)
+        || (signedIn() && groupOpen(code)
+            && existsAfter(/databases/$(database)/documents/groups/$(code)/private/$(resource.data.participantId))
+            && getAfter(/databases/$(database)/documents/groups/$(code)/private/$(resource.data.participantId)).data.authUid == uid());
+    }
+
+    // ---------- groups/{code}/adminOnly/{docId} (exclusions etc.) ----------
+
+    match /groups/{code}/adminOnly/{docId} {
+      allow get, list, update, delete: if isAdminOrSuper(code);
+      allow create: if isAdminOrSuper(code) && groupExists(code);
+    }
+
+    // ---------- groups/{code}/threads/{threadId} ----------
+    // Santa threads contain NO participant ids or names, only memberUids.
+
+    match /groups/{code}/threads/{threadId} {
+      function threadShapeOk() {
+        return keysOnly(['kind', 'memberUids', 'organizerParticipantId',
+                         'typing', 'createdAt'])
+          && request.resource.data.kind in ['santa', 'organizer']
+          && request.resource.data.memberUids is list
+          && (request.resource.data.kind != 'santa'
+              || request.resource.data.get('organizerParticipantId', null) == null);
+      }
+
+      // A participant's list query must use array-contains uid; an
+      // unconstrained list touches threads they are not in and is denied.
+      allow get, list: if isAdminOrSuper(code)
+        || (isMember(code) && groupOpen(code)
+            && uid() in resource.data.memberUids);
+      allow create: if threadShapeOk()
+        && ((isAdminOrSuper(code) && groupExists(code))
+            // Member creating their santa/recipient thread: exactly the two
+            // uids, and the other uid really is their santa or their
+            // assigned recipient according to their own private doc.
+            || (isMember(code) && groupOpen(code)
+                && request.resource.data.kind == 'santa'
+                && request.resource.data.memberUids.size() == 2
+                && ((request.resource.data.memberUids[0] == uid()
+                     && request.resource.data.memberUids[1] != uid()
+                     && (request.resource.data.memberUids[1] == myPrivateData(code).get('santaUid', null)
+                         || request.resource.data.memberUids[1] == myPrivateData(code).get('assignedToUid', null)))
+                    || (request.resource.data.memberUids[1] == uid()
+                        && request.resource.data.memberUids[0] != uid()
+                        && (request.resource.data.memberUids[0] == myPrivateData(code).get('santaUid', null)
+                            || request.resource.data.memberUids[0] == myPrivateData(code).get('assignedToUid', null)))))
+            // Member creating their own organizer thread.
+            || (isMember(code) && groupOpen(code)
+                && request.resource.data.kind == 'organizer'
+                && request.resource.data.memberUids == [uid()]
+                && request.resource.data.organizerParticipantId == myParticipantId(code)));
+      // Participants may only update typing; admins/super may repair.
+      allow update: if threadShapeOk()
+        && (isAdminOrSuper(code)
+            || (isMember(code) && groupOpen(code)
+                && uid() in resource.data.memberUids
+                && changedOnly(['typing'])));
+      allow delete: if isAdminOrSuper(code);
+    }
+
+    // ---------- groups/{code}/threads/{threadId}/messages/{msgId} ----------
+
+    match /groups/{code}/threads/{threadId}/messages/{msgId} {
+      function threadData() {
+        return get(/databases/$(database)/documents/groups/$(code)/threads/$(threadId)).data;
+      }
+
+      function isThreadMember() {
+        return isMember(code) && groupOpen(code)
+          && exists(/databases/$(database)/documents/groups/$(code)/threads/$(threadId))
+          && uid() in threadData().memberUids;
+      }
+
+      allow get, list: if isAdminOrSuper(code) || isThreadMember();
+      // senderUid is always the real uid. Participants post only in their
+      // own threads in an open group and cannot claim an admin role;
+      // admins/super may post in any thread, including in a closed group
+      // (e.g. answering an organizer thread after closing).
+      allow create: if signedIn()
+        && keysOnly(['senderUid', 'senderRole', 'text', 'createdAt'])
+        && request.resource.data.keys().hasAll(['senderUid', 'senderRole', 'text', 'createdAt'])
+        && request.resource.data.senderUid == uid()
+        && request.resource.data.text is string
+        && request.resource.data.text.size() >= 1
+        && request.resource.data.text.size() <= 2000
+        && exists(/databases/$(database)/documents/groups/$(code)/threads/$(threadId))
+        && ((isAdminOrSuper(code)
+             && request.resource.data.senderRole in ['admin', 'organizer', 'participant'])
+            || (isThreadMember()
+                && request.resource.data.senderRole in ['participant', 'santa', 'recipient']));
+      allow update, delete: if isAdminOrSuper(code);
+    }
+
+    // ---------- groups/{code}/messages/{legacyId} : legacy chat archive ----------
+
+    match /groups/{code}/messages/{legacyId} {
+      allow get, list, create, update, delete: if isAdminOrSuper(code);
+    }
+
+    // ---------- userGroups/{uid}/groups/{groupCode} : own UI index only ----------
+
+    match /userGroups/{ownerUid}/groups/{groupCode} {
+      allow get, list, create, update, delete: if signedIn() && ownerUid == uid();
+    }
+
+    // ---------- settings ----------
+
+    match /settings/templates {
+      allow get: if signedIn();
+      allow create, update, delete: if isSuper();
+    }
+
+    // Legacy super-admin code lived here. Super may read it (to confirm it
+    // exists during migration) and delete it; nobody may write it, and
+    // nobody else may read it.
+    match /settings/security {
+      allow get, delete: if isSuper();
+      allow create, update: if false;
+    }
+
+    // Everything else — other settings docs, userGroups parent docs, any
+    // collection not named above — is denied for everyone.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
