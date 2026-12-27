@@ -2025,6 +2025,9 @@
     .role-choice-btn { margin-top: 10px; padding: 16px; font-size: 1.05rem; }
     .chat-new-badge { font-size: 0.72rem; vertical-align: middle; }
     #adminNewMessageForm select, #adminNewMessageForm textarea { width: 100%; }
+    #mergeDuplicatesBox { margin-bottom: 14px; }
+    #mergeDuplicatesBox:empty { margin-bottom: 0; }
+    #mergeDuplicatesBox .btn { width: 100%; white-space: normal; }
     @media (max-width: 680px) {
       .home-topbar { flex-wrap: wrap; }
       .home-topbar-actions { width: 100%; }
@@ -2213,6 +2216,9 @@
             </div>
             <button type="submit" class="btn btn-primary btn-full">🎁 Σύνδεση θέσης &amp; είσοδος</button>
           </form>
+          <div class="auth-divider" style="margin: 16px 0 12px;">ή</div>
+          <p style="color: var(--muted); font-size: 0.88rem;">Αν ο διοργανωτής καταχώρησε το email του λογαριασμού σου, μπορείς να συνδεθείς χωρίς κωδικό πρόσκλησης: συμπλήρωσε μόνο τον κωδικό ομάδας παραπάνω.</p>
+          <button type="button" id="claimByEmailBtn" class="btn btn-outline btn-full">📧 Σύνδεση με το email μου</button>
         </div>
 
         <button type="button" class="home-action-btn" data-home-panel="joinPanel" aria-expanded="false" aria-controls="joinPanel">
@@ -2285,6 +2291,10 @@
             <label class="checkbox-row">
               <input type="checkbox" id="cgAllowSelfRegister" checked />
               <span>Να επιτρέπεται η ελεύθερη εγγραφή συμμετεχόντων με τον κωδικό ομάδας</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="cgJoinAsParticipant" checked />
+              <span>🎁 Θα συμμετέχω κι εγώ ως συμμετέχων (εκτός από διαχειριστής)</span>
             </label>
             <button type="submit" class="btn btn-secondary btn-full" style="margin-top: 14px;">✨ Δημιουργία ομάδας</button>
           </form>
@@ -2430,7 +2440,12 @@
             <input type="checkbox" id="aClosedChk" />
             <span>🔒 Κλειστή ομάδα (οι συμμετέχοντες βλέπουν μόνο μήνυμα κλεισίματος)</span>
           </label>
+          <label class="checkbox-row" style="margin-top:0;">
+            <input type="checkbox" id="aParticipantChk" />
+            <span>🎁 Είμαι και συμμετέχων σε αυτή την ομάδα</span>
+          </label>
         </div>
+        <p id="aParticipantNote" style="color: var(--muted); font-size: 0.85rem; margin: 8px 0 0;"></p>
 
         <div class="actions-row" style="margin-top: 16px; display:flex; flex-wrap:wrap; gap:8px;">
           <button type="button" id="runDrawBtn" class="btn btn-gold">🎲 Εκτέλεση κλήρωσης</button>
@@ -2486,6 +2501,7 @@
           Η εισαγωγή CSV περιμένει στήλες: <span class="code-pill">name,phone,email,wishlist</span> (με ή χωρίς επικεφαλίδα). Για κάθε νέο συμμετέχοντα εκδίδεται κωδικός πρόσκλησης που εμφανίζεται μία φορά.
         </p>
         <div id="csvImportReport"></div>
+        <div id="mergeDuplicatesBox"></div>
 
         <form id="addParticipantForm" class="sub-panel" style="margin-bottom: 14px;">
           <h3 style="margin-top:0;">➕ Προσθήκη συμμετέχοντα</h3>
@@ -2813,7 +2829,8 @@ const S = {
   admin: {
     participants: new Map(), privates: new Map(), exclusions: [],
     organizerThreads: [], orgThreadId: null, orgUnsubMsgs: null, orgUnsubThread: null,
-    editingPid: null, repairTimer: null, repairing: false, spoilersShown: false
+    editingPid: null, repairTimer: null, repairing: false, spoilersShown: false,
+    emailSyncTimer: null, emailSyncing: false
   }
 };
 
@@ -2936,6 +2953,94 @@ async function sha256hex(text) {
 const inviteHash = (groupCode, code) => sha256hex("secret-santa-invite:v2:" + groupCode + ":" + normalizeInvite(code));
 const randomId = () => doc(collection(db, "_ids")).id;
 
+// ---- Email: σύνδεση εγγραφής με λογαριασμό + διπλές εγγραφές ----
+// (Ίδια λογική με src/logic.mjs, που ελέγχεται με unit tests.)
+const normalizeEmail = (v) => String(v || "").trim().toLowerCase();
+const emailIndexId = (email) => sha256hex(normalizeEmail(email));
+
+function findDuplicateEmailGroups(participants) {
+  const byEmail = new Map();
+  for (const p of participants) {
+    if (!p || p.id == null) continue;
+    const email = normalizeEmail(p.email);
+    if (!email) continue;
+    if (!byEmail.has(email)) byEmail.set(email, []);
+    byEmail.get(email).push(p.id);
+  }
+  return [...byEmail.entries()]
+    .filter(([, ids]) => ids.length > 1)
+    .map(([email, ids]) => ({ email, ids }));
+}
+
+// Συντηρητικό πλάνο συγχώνευσης διπλών εγγραφών με ίδιο email.
+// Κρατάμε: τη συνδεδεμένη εγγραφή, αλλιώς αυτή με ανάθεση (αν είναι μία),
+// αλλιώς την πρώτη. Ομάδες που θα έσπαγαν την κλήρωση μένουν ανέπαφες.
+function planDuplicateMerge(participants, exclusions, drawCompleted) {
+  const byId = new Map(participants.filter((p) => p && p.id != null).map((p) => [p.id, p]));
+  const merges = [], aborted = [], remap = new Map();
+  for (const { email, ids } of findDuplicateEmailGroups(participants)) {
+    const records = ids.map((id) => byId.get(id));
+    const claimedUids = [...new Set(records.map((r) => r.authUid).filter(Boolean))];
+    if (claimedUids.length > 1) { aborted.push({ email, ids, reason: "multiple-claimed" }); continue; }
+    const assigned = records.filter((r) => r.assignedToId);
+    if (drawCompleted && assigned.length > 1) { aborted.push({ email, ids, reason: "multiple-assignments" }); continue; }
+    if (records.some((r) => r.assignedToId && ids.includes(r.assignedToId))) {
+      aborted.push({ email, ids, reason: "internal-assignment" }); continue;
+    }
+    const keep = records.find((r) => r.authUid) || (assigned.length === 1 ? assigned[0] : records[0]);
+    const removeIds = ids.filter((id) => id !== keep.id);
+    const fill = {};
+    if (!String(keep.wishlist || "").trim()) {
+      const donor = records.find((r) => r.id !== keep.id && String(r.wishlist || "").trim());
+      if (donor) fill.wishlist = donor.wishlist;
+    }
+    if (!String(keep.phone || "").trim()) {
+      const donor = records.find((r) => r.id !== keep.id && String(r.phone || "").trim());
+      if (donor) fill.phone = donor.phone;
+    }
+    for (const id of removeIds) remap.set(id, keep.id);
+    merges.push({ email, keepId: keep.id, removeIds, fill });
+  }
+  const seen = new Set(), remappedExclusions = [];
+  for (const x of exclusions || []) {
+    if (!x || x.fromId == null || x.toId == null) continue;
+    const fromId = remap.get(x.fromId) || x.fromId;
+    const toId = remap.get(x.toId) || x.toId;
+    if (fromId === toId) continue;
+    const key = fromId + "|" + toId;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    remappedExclusions.push({ fromId, toId });
+  }
+  return { merges, aborted, exclusions: remappedExclusions };
+}
+
+// Η εγγραφή emailIndex για το δικό μου email, αν υπάρχει.
+// Οι κανόνες απορρίπτουν την ανάγνωση αν δεν υπάρχει/δεν είναι δική μου,
+// οπότε το permission-denied σημαίνει «δεν βρέθηκε εγγραφή για σένα».
+async function getOwnEmailIndex(code) {
+  if (!S.user || !S.user.email) return null;
+  try {
+    const snap = await getDoc(doc(db, "groups", code, "emailIndex", await emailIndexId(S.user.email)));
+    return snap.exists() ? snap.data() : null;
+  } catch (_) { return null; }
+}
+
+// Σύνδεση υπάρχουσας εγγραφής με τον λογαριασμό μου μέσω επαληθευμένου
+// email (χωρίς κωδικό πρόσκλησης). Το emailIndex διαγράφεται στο ίδιο
+// batch· ο συγχρονισμός του admin το ξαναφτιάχνει με claimed: true.
+async function claimByEmailBatch(code, group, pid) {
+  const batch = writeBatch(db);
+  batch.update(doc(db, "groups", code, "private", pid),
+    { authUid: S.user.uid, inviteId: null, claimedAt: serverTimestamp() });
+  batch.set(doc(db, "groups", code, "members", S.user.uid),
+    { participantId: pid, joinedAt: serverTimestamp() });
+  batch.delete(doc(db, "groups", code, "emailIndex", await emailIndexId(S.user.email)));
+  batch.set(doc(db, "userGroups", S.user.uid, "groups", code),
+    { role: "member", groupName: group.name || code, closed: false, updatedAt: Date.now() });
+  await batch.commit();
+}
+
 function renderTemplate(tpl, vars) {
   return String(tpl || "").replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : m));
 }
@@ -2992,6 +3097,7 @@ function teardownGroupListeners() {
   if (S.admin.orgUnsubThread) { S.admin.orgUnsubThread(); S.admin.orgUnsubThread = null; }
   if (S.presenceTimer) { clearInterval(S.presenceTimer); S.presenceTimer = null; }
   if (S.admin.repairTimer) { clearTimeout(S.admin.repairTimer); S.admin.repairTimer = null; }
+  if (S.admin.emailSyncTimer) { clearTimeout(S.admin.emailSyncTimer); S.admin.emailSyncTimer = null; }
 }
 function exitToHome() {
   teardownGroupListeners();
@@ -3190,13 +3296,18 @@ async function loadMyGroups() {
         (gone || denied
           ? '<div class="my-group-main">' + info + "</div>"
           : '<button type="button" class="my-group-main" data-enter-group="' + esc(code) + '" aria-label="Είσοδος στην ομάδα ' + esc(name) + '">' + info + '<span class="my-group-chevron" aria-hidden="true">›</span></button>') +
-        '<button type="button" class="btn btn-outline btn-sm my-group-remove" data-remove-index="' + esc(code) + '" title="Αφαίρεση από τη λίστα μου" aria-label="Αφαίρεση από τη λίστα μου">✖</button>' +
+        '<button type="button" class="btn btn-outline btn-sm my-group-remove" data-remove-index="' + esc(code) + '" data-remove-name="' + esc(name) + '" title="Αφαίρεση από τη λίστα μου" aria-label="Αφαίρεση από τη λίστα μου">✖</button>' +
         "</div>"
       );
     }
     list.innerHTML = rows.join("");
     list.querySelectorAll("[data-enter-group]").forEach((b) => b.addEventListener("click", () => enterGroup(b.getAttribute("data-enter-group"))));
     list.querySelectorAll("[data-remove-index]").forEach((b) => b.addEventListener("click", async () => {
+      const ok = await confirmDialog("Αφαίρεση από τη λίστα μου;",
+        "Η ομάδα «" + b.getAttribute("data-remove-name") + "» θα αφαιρεθεί μόνο από τη λίστα «Οι ομάδες μου». " +
+        "Δεν φεύγεις από την ομάδα και δεν διαγράφεται τίποτα από αυτήν — μπορείς να ξαναμπείς με τον κωδικό της.",
+        "Ναι, αφαίρεση από τη λίστα");
+      if (!ok) return;
       try {
         await deleteDoc(doc(db, "userGroups", S.user.uid, "groups", b.getAttribute("data-remove-index")));
         loadMyGroups();
@@ -3254,9 +3365,17 @@ $("createGroupForm").addEventListener("submit", async (e) => {
     batch.set(doc(db, "userGroups", S.user.uid, "groups", code),
       { role: "admin", groupName: group.name, closed: false, updatedAt: Date.now() });
     await batch.commit();
+    const joinAsParticipant = $("cgJoinAsParticipant").checked;
     showAlert("Η ομάδα «" + group.name + "» δημιουργήθηκε! 🎉", "success");
     e.target.reset();
     $("cgAllowSelfRegister").checked = true;
+    $("cgJoinAsParticipant").checked = true;
+    if (joinAsParticipant) {
+      // Η ομάδα υπάρχει ήδη· αν η συμμετοχή αποτύχει, μπαίνουμε ως admin
+      // και μπορεί να ενεργοποιηθεί από τον διακόπτη στη διαχείριση.
+      try { await ensureAdminParticipant(code); }
+      catch (err) { showAlert("Η ομάδα δημιουργήθηκε, αλλά δεν προστέθηκες ως συμμετέχων: " + friendlyError(err), "error"); }
+    }
     enterGroup(code, "admin");
   } catch (err) { showAlert(friendlyError(err), "error"); }
 });
@@ -3288,11 +3407,56 @@ $("claimForm").addEventListener("submit", async (e) => {
     batch.set(doc(db, "groups", code, "members", S.user.uid),
       { participantId: pid, joinedAt: serverTimestamp() });
     batch.delete(doc(db, "groups", code, "invites", hash));
+    // Αν η εγγραφή έχει το δικό μου email, σημείωσε το emailIndex ως
+    // συνδεδεμένο (αλλιώς το διορθώνει ο συγχρονισμός του admin).
+    const ownIndex = await getOwnEmailIndex(code);
+    if (ownIndex && ownIndex.participantId === pid) {
+      batch.set(doc(db, "groups", code, "emailIndex", await emailIndexId(S.user.email)),
+        { participantId: pid, email: normalizeEmail(S.user.email), claimed: true });
+    }
     batch.set(doc(db, "userGroups", S.user.uid, "groups", code),
       { role: "member", groupName: group.name || code, closed: false, updatedAt: Date.now() });
     await batch.commit();
     showAlert("Η θέση σου συνδέθηκε με τον λογαριασμό σου! 🎁", "success");
     e.target.reset();
+    enterGroup(code, "participant");
+  } catch (err) { showAlert(friendlyError(err), "error"); }
+});
+
+// Σύνδεση εγγραφής με το επαληθευμένο email του λογαριασμού, χωρίς κωδικό.
+$("claimByEmailBtn").addEventListener("click", async () => {
+  const code = normalizeGroupCode($("claimGroupCode").value);
+  if (!code) { showAlert("Συμπλήρωσε πρώτα τον κωδικό ομάδας.", "error"); return; }
+  if (!S.user.email || !S.user.emailVerified) {
+    showAlert("Η σύνδεση με email χρειάζεται επαληθευμένο email λογαριασμού (π.χ. σύνδεση με Google). " +
+      "Αλλιώς χρησιμοποίησε τον κωδικό πρόσκλησης που σου έδωσε ο διοργανωτής.", "info");
+    return;
+  }
+  try {
+    const gs = await getDoc(doc(db, "groups", code));
+    if (!gs.exists()) { showAlert("Δεν βρέθηκε ομάδα με αυτόν τον κωδικό.", "error"); return; }
+    const group = gs.data();
+    if (group.schemaVersion !== 2) { showAlert("Αυτή η ομάδα δεν έχει μεταβεί ακόμη στη νέα μορφή. Επικοινώνησε με τον διοργανωτή.", "error"); return; }
+    if (group.closed) { showAlert("Η ομάδα είναι κλειστή και δεν δέχεται νέες συνδέσεις θέσεων.", "error"); return; }
+    const memberSnap = await getDoc(doc(db, "groups", code, "members", S.user.uid));
+    if (memberSnap.exists()) { showAlert("Είσαι ήδη μέλος αυτής της ομάδας.", "info"); enterGroup(code, "participant"); return; }
+    const index = await getOwnEmailIndex(code);
+    if (!index) {
+      showAlert("Δεν βρέθηκε εγγραφή συμμετέχοντα με το email σου (" + S.user.email + ") σε αυτή την ομάδα. " +
+        "Χρησιμοποίησε τον κωδικό πρόσκλησης ή κάνε εγγραφή, αν η ομάδα το επιτρέπει.", "info");
+      return;
+    }
+    if (index.claimed) {
+      showAlert("Υπάρχει ήδη συνδεδεμένη εγγραφή με το email σου σε αυτή την ομάδα. " +
+        "Αν δεν είσαι εσύ, επικοινώνησε με τον διοργανωτή.", "info");
+      return;
+    }
+    const ok = await confirmDialog("📧 Σύνδεση με το email μου;",
+      "Βρέθηκε συμμετέχων με το email σου (" + S.user.email + ") στην ομάδα «" + (group.name || code) + "». " +
+      "Να συνδεθεί ο λογαριασμός σου με αυτή την εγγραφή;", "Ναι, σύνδεση");
+    if (!ok) return;
+    await claimByEmailBatch(code, group, index.participantId);
+    showAlert("Η θέση σου συνδέθηκε με τον λογαριασμό σου! 🎁", "success");
     enterGroup(code, "participant");
   } catch (err) { showAlert(friendlyError(err), "error"); }
 });
@@ -3311,19 +3475,49 @@ $("joinForm").addEventListener("submit", async (e) => {
     if (group.drawCompleted) { showAlert("Η κλήρωση έχει ήδη γίνει, δεν γίνονται νέες εγγραφές.", "error"); return; }
     const memberSnap = await getDoc(doc(db, "groups", code, "members", S.user.uid));
     if (memberSnap.exists()) { showAlert("Είσαι ήδη μέλος αυτής της ομάδας.", "info"); enterGroup(code, "participant"); return; }
+    // Αν υπάρχει ήδη εγγραφή με το email του λογαριασμού, σύνδεσέ την
+    // αντί να δημιουργηθεί διπλή.
+    const ownIndex = await getOwnEmailIndex(code);
+    if (ownIndex && ownIndex.claimed) {
+      showAlert("Είσαι ήδη εγγεγραμμένος/η σε αυτή την ομάδα με το email σου (" + S.user.email + "). " +
+        "Μπες από τη λίστα «Οι ομάδες μου» ή επικοινώνησε με τον διοργανωτή.", "info");
+      return;
+    }
+    if (ownIndex && !ownIndex.claimed) {
+      if (!S.user.emailVerified) {
+        showAlert("Υπάρχει ήδη εγγραφή με το email σου σε αυτή την ομάδα, αλλά το email του λογαριασμού σου " +
+          "δεν είναι επαληθευμένο για να συνδεθεί αυτόματα. Χρησιμοποίησε τον κωδικό πρόσκλησης του διοργανωτή.", "info");
+        return;
+      }
+      const ok = await confirmDialog("📧 Υπάρχει ήδη εγγραφή με το email σου",
+        "Βρέθηκε συμμετέχων με το email σου (" + S.user.email + ") στην ομάδα «" + (group.name || code) + "». " +
+        "Να συνδεθεί ο λογαριασμός σου με αυτή την εγγραφή αντί να δημιουργηθεί νέα;", "Ναι, σύνδεση");
+      if (!ok) return; // καμία διπλή εγγραφή
+      await claimByEmailBatch(code, group, ownIndex.participantId);
+      showAlert("Η θέση σου συνδέθηκε με τον λογαριασμό σου! 🎁", "success");
+      enterGroup(code, "participant");
+      return;
+    }
     const pid = randomId();
+    const joinEmail = $("joinEmail").value.trim();
     const batch = writeBatch(db);
     batch.set(doc(db, "groups", code, "participants", pid), {
       name: $("joinName").value.trim(), wishlist: $("joinWishlist").value.trim(), lastSeenAt: Date.now()
     });
     batch.set(doc(db, "groups", code, "private", pid), {
-      authUid: S.user.uid, phone: $("joinPhone").value.trim(), email: $("joinEmail").value.trim(),
+      authUid: S.user.uid, phone: $("joinPhone").value.trim(), email: joinEmail,
       assignedToId: null, assignedToName: null, assignedToUid: null, santaUid: null,
       santaThreadId: null, recipientThreadId: null, revealedAt: null, emailSent: false,
       selfRegistered: true, inviteId: null, claimedAt: serverTimestamp(), createdAt: serverTimestamp()
     });
     batch.set(doc(db, "groups", code, "members", S.user.uid),
       { participantId: pid, joinedAt: serverTimestamp() });
+    // emailIndex μόνο όταν το email εγγραφής είναι το επαληθευμένο email
+    // του λογαριασμού (αλλιώς το φτιάχνει ο συγχρονισμός του admin).
+    if (joinEmail && normalizeEmail(joinEmail) === normalizeEmail(S.user.email) && S.user.emailVerified) {
+      batch.set(doc(db, "groups", code, "emailIndex", await emailIndexId(joinEmail)),
+        { participantId: pid, email: normalizeEmail(joinEmail), claimed: true });
+    }
     batch.set(doc(db, "userGroups", S.user.uid, "groups", code),
       { role: "member", groupName: group.name || code, closed: false, updatedAt: Date.now() });
     await batch.commit();
@@ -3374,7 +3568,29 @@ async function enterGroup(code, preferredRole = null) {
     if (memberSnap && memberSnap.exists()) member = memberSnap.data();
     const isParticipant = !!member;
     if (!isAdmin && !member) {
-      showAlert("Δεν είσαι ακόμη μέλος της ομάδας «" + (group.name || code) + "». Μπες με κωδικό πρόσκλησης ή κάνε εγγραφή παρακάτω.", "info");
+      // Υπάρχει εγγραφή με το επαληθευμένο email μου; Πρότεινε σύνδεση.
+      if (group.schemaVersion === 2 && !group.closed && S.user.emailVerified) {
+        const index = await getOwnEmailIndex(code);
+        if (index && !index.claimed) {
+          const ok = await confirmDialog("📧 Βρέθηκε η εγγραφή σου",
+            "Υπάρχει συμμετέχων με το email σου (" + S.user.email + ") στην ομάδα «" + (group.name || code) + "». " +
+            "Να συνδεθεί ο λογαριασμός σου με αυτή την εγγραφή;", "Ναι, σύνδεση");
+          if (ok) {
+            await claimByEmailBatch(code, group, index.participantId);
+            showAlert("Η θέση σου συνδέθηκε με τον λογαριασμό σου! 🎁", "success");
+            enterGroup(code, "participant");
+            return;
+          }
+        } else if (index && index.claimed) {
+          showAlert("Υπάρχει ήδη συνδεδεμένη εγγραφή με το email σου στην ομάδα «" + (group.name || code) +
+            "», αλλά όχι με αυτόν τον λογαριασμό. Επικοινώνησε με τον διοργανωτή.", "info");
+          exitToHome();
+          return;
+        }
+      }
+      showAlert(group.closed
+        ? "Η ομάδα «" + (group.name || code) + "» είναι κλειστή αυτή τη στιγμή."
+        : "Δεν είσαι ακόμη μέλος της ομάδας «" + (group.name || code) + "». Μπες με κωδικό πρόσκλησης, με το email σου ή κάνε εγγραφή παρακάτω.", "info");
       $("claimGroupCode").value = code;
       $("joinGroupCode").value = code;
       exitToHome();
@@ -3815,6 +4031,10 @@ function renderAdminHeader() {
   dr.className = "badge " + (g.drawCompleted ? "badge-done" : "badge-pending");
   $("aAllowSelfRegisterChk").checked = !!g.allowSelfRegister;
   $("aClosedChk").checked = !!g.closed;
+  $("aParticipantChk").checked = !!S.current.isParticipant;
+  $("aParticipantNote").textContent = S.current.isParticipant
+    ? "Είσαι και συμμετέχων: πάτα «🎁 Συμμετέχων» πάνω για την προβολή συμμετέχοντα. Αν το απενεργοποιήσεις, η εγγραφή συμμετοχής σου θα διαγραφεί (μένεις διαχειριστής)."
+    : "Δεν συμμετέχεις στην κλήρωση. Ενεργοποίησέ το αν θέλεις να είσαι και συμμετέχων, εκτός από διαχειριστής.";
   $("northPoleCurrent").textContent = g.northPoleAlert
     ? "Τρέχουσα ανακοίνωση: «" + g.northPoleAlert + "»" : "Δεν υπάρχει ενεργή ανακοίνωση.";
   $("dangerCard").classList.toggle("hidden", !S.isSuper);
@@ -3872,6 +4092,7 @@ function initAdminDashboard() {
     S.admin.privates = new Map(snap.docs.map((d) => [d.id, d.data()]));
     renderParticipantsTable(); renderSpoilers(); updateDrawReadiness(); renderAdminMsgParticipants();
     scheduleRepair();
+    scheduleEmailIndexSync();
   }, onErr));
   S.viewUnsubs.push(onSnapshot(doc(db, "groups", code, "adminOnly", "state"), (snap) => {
     S.admin.exclusions = snap.exists() && Array.isArray(snap.data().exclusions) ? snap.data().exclusions : [];
@@ -3935,6 +4156,7 @@ function participantRows() {
 function renderParticipantsTable() {
   const rows = participantRows();
   $("participantsCount").textContent = rows.length;
+  renderMergeDuplicates(rows);
   const tbody = $("participantsTableBody");
   if (!rows.length) {
     tbody.innerHTML = '<tr><td colspan="6" style="color: var(--muted);">Κανένας συμμετέχων ακόμη. Πρόσθεσε παραπάνω, κάνε εισαγωγή CSV ή άνοιξε την ελεύθερη εγγραφή.</td></tr>';
@@ -3992,6 +4214,18 @@ function updateDrawReadiness() {
 }
 
 // ---- Προσθήκη / επεξεργασία / διαγραφή συμμετέχοντα ----
+// Υπάρχων συμμετέχων με το ίδιο email (εκτός από exceptPid), αλλιώς null.
+function participantWithEmail(email, exceptPid) {
+  const target = normalizeEmail(email);
+  if (!target) return null;
+  for (const [pid, priv] of S.admin.privates) {
+    if (pid !== exceptPid && normalizeEmail(priv.email) === target) {
+      return { pid, name: (S.admin.participants.get(pid) || {}).name || pid };
+    }
+  }
+  return null;
+}
+
 async function createParticipant({ name, phone, email, wishlist }, issueInviteNow) {
   const code = S.current.code;
   const pid = randomId();
@@ -4011,6 +4245,10 @@ async function createParticipant({ name, phone, email, wishlist }, issueInviteNo
   });
   if (hash) batch.set(doc(db, "groups", code, "invites", hash),
     { participantId: pid, createdBy: S.user.uid, createdAt: serverTimestamp() });
+  if (normalizeEmail(email)) {
+    batch.set(doc(db, "groups", code, "emailIndex", await emailIndexId(email)),
+      { participantId: pid, email: normalizeEmail(email), claimed: false });
+  }
   await batch.commit();
   return { pid, codePlain };
 }
@@ -4021,6 +4259,12 @@ $("addParticipantForm").addEventListener("submit", async (e) => {
     name: $("addName").value.trim(), phone: $("addPhone").value.trim(),
     email: $("addEmail").value.trim(), wishlist: $("addWishlist").value.trim()
   };
+  const duplicate = participantWithEmail(data.email, null);
+  if (duplicate) {
+    showAlert("Υπάρχει ήδη συμμετέχων με αυτό το email: «" + duplicate.name + "». " +
+      "Δεν δημιουργήθηκε διπλή εγγραφή — επεξεργάσου την υπάρχουσα αν χρειάζεται.", "error");
+    return;
+  }
   try {
     const { codePlain } = await createParticipant(data, $("addIssueInvite").checked);
     e.target.reset();
@@ -4045,12 +4289,33 @@ $("editParticipantForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const pid = S.admin.editingPid;
   if (!pid) return;
+  const newEmail = $("editEmail").value.trim();
+  const duplicate = participantWithEmail(newEmail, pid);
+  if (duplicate) {
+    showAlert("Υπάρχει ήδη συμμετέχων με αυτό το email: «" + duplicate.name + "». " +
+      "Η αλλαγή δεν αποθηκεύτηκε, για να μη δημιουργηθεί διπλή εγγραφή.", "error");
+    return;
+  }
   try {
+    const code = S.current.code;
+    const oldPriv = S.admin.privates.get(pid) || {};
     const batch = writeBatch(db);
-    batch.update(doc(db, "groups", S.current.code, "participants", pid),
+    batch.update(doc(db, "groups", code, "participants", pid),
       { name: $("editName").value.trim(), wishlist: $("editWishlist").value.trim() });
-    batch.update(doc(db, "groups", S.current.code, "private", pid),
-      { phone: $("editPhone").value.trim(), email: $("editEmail").value.trim() });
+    batch.update(doc(db, "groups", code, "private", pid),
+      { phone: $("editPhone").value.trim(), email: newEmail });
+    // emailIndex: σβήσε το παλιό (αν δείχνει σε αυτόν), γράψε το νέο.
+    if (normalizeEmail(oldPriv.email) && normalizeEmail(oldPriv.email) !== normalizeEmail(newEmail)) {
+      const oldId = await emailIndexId(oldPriv.email);
+      const oldSnap = await getDoc(doc(db, "groups", code, "emailIndex", oldId)).catch(() => null);
+      if (oldSnap && oldSnap.exists() && oldSnap.data().participantId === pid) {
+        batch.delete(doc(db, "groups", code, "emailIndex", oldId));
+      }
+    }
+    if (normalizeEmail(newEmail)) {
+      batch.set(doc(db, "groups", code, "emailIndex", await emailIndexId(newEmail)),
+        { participantId: pid, email: normalizeEmail(newEmail), claimed: !!oldPriv.authUid });
+    }
     await batch.commit();
     $("editParticipantModal").classList.add("hidden");
     showAlert("Αποθηκεύτηκε. 💾", "success");
@@ -4073,6 +4338,13 @@ async function deleteParticipant(pid) {
     ];
     if (priv.inviteId) ops.push((b) => b.delete(doc(db, "groups", code, "invites", priv.inviteId)));
     if (priv.authUid) ops.push((b) => b.delete(doc(db, "groups", code, "members", priv.authUid)));
+    if (priv.email) {
+      const idxId = await emailIndexId(priv.email);
+      const idxSnap = await getDoc(doc(db, "groups", code, "emailIndex", idxId)).catch(() => null);
+      if (idxSnap && idxSnap.exists() && idxSnap.data().participantId === pid) {
+        ops.push((b) => b.delete(doc(db, "groups", code, "emailIndex", idxId)));
+      }
+    }
     // Καθαρισμός αναφορών σε άλλα private + εξαιρέσεις.
     for (const [otherPid, otherPriv] of S.admin.privates) {
       if (otherPid === pid) continue;
@@ -4086,6 +4358,11 @@ async function deleteParticipant(pid) {
       ops.push((b) => b.set(doc(db, "groups", code, "adminOnly", "state"), { exclusions: newExclusions }, { merge: true }));
     }
     await commitOps(ops);
+    if (S.current.pid === pid) {
+      S.current.isParticipant = false;
+      S.current.pid = null;
+      renderAdminHeader();
+    }
     showAlert("Ο συμμετέχων διαγράφηκε.", "success");
   } catch (err) { showAlert(friendlyError(err), "error"); }
 }
@@ -4152,6 +4429,11 @@ async function unclaimParticipant(pid) {
         { participantId: pid, createdBy: S.user.uid, createdAt: serverTimestamp() }),
       (b) => b.delete(doc(db, "groups", code, "members", oldUid))
     ];
+    if (priv.email) {
+      const idxId = await emailIndexId(priv.email);
+      ops.push((b) => b.set(doc(db, "groups", code, "emailIndex", idxId),
+        { participantId: pid, email: normalizeEmail(priv.email), claimed: false }));
+    }
     for (const [otherPid, otherPriv] of S.admin.privates) {
       if (otherPid === pid) continue;
       const patch = {};
@@ -4160,7 +4442,141 @@ async function unclaimParticipant(pid) {
       if (Object.keys(patch).length) ops.push((b) => b.update(doc(db, "groups", code, "private", otherPid), patch));
     }
     await commitOps(ops);
+    if (S.current.pid === pid && oldUid === S.user.uid) {
+      S.current.isParticipant = false;
+      S.current.pid = null;
+      renderAdminHeader();
+    }
     showInviteOnce(pub.name || pid, codePlain, priv.phone, priv.email);
+  } catch (err) { showAlert(friendlyError(err), "error"); }
+}
+
+// ---- Συνδυασμός διπλών συμμετεχόντων (ίδιο email) ----
+function mergePlanFromRows(rows) {
+  return planDuplicateMerge(
+    rows.map(({ pid, pub, priv }) => ({
+      id: pid, name: pub.name || "", wishlist: pub.wishlist || "",
+      phone: priv.phone || "", email: priv.email || "",
+      authUid: priv.authUid || null, assignedToId: priv.assignedToId || null
+    })),
+    S.admin.exclusions,
+    !!S.current.group.drawCompleted
+  );
+}
+
+function renderMergeDuplicates(rows) {
+  const box = $("mergeDuplicatesBox");
+  if (!box || !S.current) return;
+  const dupGroups = findDuplicateEmailGroups(
+    rows.map(({ pid, priv }) => ({ id: pid, email: priv.email || "" })));
+  if (!dupGroups.length) { box.innerHTML = ""; return; }
+  box.innerHTML =
+    '<div class="alert alert-info" style="margin:0 0 8px;">Βρέθηκαν διπλές εγγραφές συμμετεχόντων με το ίδιο email (' +
+    dupGroups.length + (dupGroups.length === 1 ? " ομάδα" : " ομάδες") + ").</div>" +
+    '<button type="button" id="mergeDuplicatesBtn" class="btn btn-gold">🔀 Συνδυασμός διπλών συμμετεχόντων (' +
+    dupGroups.length + (dupGroups.length === 1 ? " ομάδα" : " ομάδες") + ")</button>";
+  $("mergeDuplicatesBtn").addEventListener("click", mergeDuplicates);
+}
+
+const MERGE_ABORT_REASONS = {
+  "multiple-claimed": "δύο διαφορετικοί συνδεδεμένοι λογαριασμοί",
+  "multiple-assignments": "η κλήρωση έχει γίνει και πάνω από μία εγγραφή έχει ανάθεση",
+  "internal-assignment": "οι εγγραφές είναι Άγιος Βασίλης/παραλήπτης η μία της άλλης"
+};
+
+async function mergeDuplicates() {
+  const code = S.current.code;
+  const rows = participantRows();
+  const plan = mergePlanFromRows(rows);
+  const nameOf = (pid) => (S.admin.participants.get(pid) || {}).name || pid;
+  if (!plan.merges.length && !plan.aborted.length) {
+    showAlert("Δεν βρέθηκαν διπλές εγγραφές με το ίδιο email.", "info");
+    return;
+  }
+  const lines = [];
+  for (const m of plan.merges) {
+    lines.push("• " + m.email + ": κρατάμε «" + nameOf(m.keepId) + "», διαγράφονται " +
+      m.removeIds.map((id) => "«" + nameOf(id) + "»").join(", ") + ".");
+  }
+  for (const a of plan.aborted) {
+    lines.push("• " + a.email + ": ΔΕΝ θα συνδυαστεί (" +
+      (MERGE_ABORT_REASONS[a.reason] || a.reason) + ") — χρειάζεται χειροκίνητη τακτοποίηση.");
+  }
+  const ok = await confirmDialog("🔀 Συνδυασμός διπλών συμμετεχόντων;",
+    lines.join("\n") +
+    "\n\nΗ wishlist/το τηλέφωνο συμπληρώνονται από τις διπλές εγγραφές όπου λείπουν, και οι εξαιρέσεις ενημερώνονται. " +
+    "Οι διαγραμμένες εγγραφές δεν ανακτώνται.",
+    "Ναι, συνδυασμός");
+  if (!ok) return;
+  try {
+    const ops = [];
+    const removedToKeep = new Map();
+    for (const m of plan.merges) {
+      const keepPriv = S.admin.privates.get(m.keepId) || {};
+      if (m.fill.wishlist) {
+        ops.push((b) => b.update(doc(db, "groups", code, "participants", m.keepId),
+          { wishlist: m.fill.wishlist }));
+      }
+      if (m.fill.phone) {
+        ops.push((b) => b.update(doc(db, "groups", code, "private", m.keepId),
+          { phone: m.fill.phone }));
+      }
+      for (const pid of m.removeIds) {
+        removedToKeep.set(pid, m.keepId);
+        const priv = S.admin.privates.get(pid) || {};
+        ops.push((b) => b.delete(doc(db, "groups", code, "participants", pid)));
+        ops.push((b) => b.delete(doc(db, "groups", code, "private", pid)));
+        if (priv.inviteId) ops.push((b) => b.delete(doc(db, "groups", code, "invites", priv.inviteId)));
+        if (priv.authUid && priv.authUid !== keepPriv.authUid) {
+          ops.push((b) => b.delete(doc(db, "groups", code, "members", priv.authUid)));
+        }
+        if (priv.authUid && priv.authUid === keepPriv.authUid) {
+          // Ίδιος λογαριασμός σε δύο εγγραφές: το members δείχνει στην κρατημένη.
+          ops.push((b) => b.set(doc(db, "groups", code, "members", priv.authUid),
+            { participantId: m.keepId, joinedAt: serverTimestamp() }, { merge: true }));
+        }
+      }
+      const idxId = await emailIndexId(m.email);
+      ops.push((b) => b.set(doc(db, "groups", code, "emailIndex", idxId),
+        { participantId: m.keepId, email: m.email, claimed: !!keepPriv.authUid }));
+    }
+    // Αναφορές τρίτων προς διαγραμμένες εγγραφές -> κρατημένη εγγραφή.
+    for (const [pid, priv] of S.admin.privates) {
+      if (removedToKeep.has(pid)) continue;
+      const patch = {};
+      if (priv.assignedToId && removedToKeep.has(priv.assignedToId)) {
+        const keepId = removedToKeep.get(priv.assignedToId);
+        const keepPriv = S.admin.privates.get(keepId) || {};
+        patch.assignedToId = keepId;
+        patch.assignedToName = nameOf(keepId);
+        patch.assignedToUid = keepPriv.authUid || null;
+        patch.recipientThreadId = null;
+      }
+      const removedSanta = [...removedToKeep.keys()].find((rid) => {
+        const rp = S.admin.privates.get(rid) || {};
+        const kp = S.admin.privates.get(removedToKeep.get(rid)) || {};
+        return rp.authUid && priv.santaUid === rp.authUid && rp.authUid !== kp.authUid;
+      });
+      if (removedSanta) {
+        const keepPriv = S.admin.privates.get(removedToKeep.get(removedSanta)) || {};
+        patch.santaUid = keepPriv.authUid || null;
+        patch.santaThreadId = null;
+      }
+      if (Object.keys(patch).length) {
+        ops.push((b) => b.update(doc(db, "groups", code, "private", pid), patch));
+      }
+    }
+    if (JSON.stringify(plan.exclusions) !== JSON.stringify(S.admin.exclusions)) {
+      ops.push((b) => b.set(doc(db, "groups", code, "adminOnly", "state"),
+        { exclusions: plan.exclusions }, { merge: true }));
+    }
+    await commitOps(ops);
+    if (S.current.pid && removedToKeep.has(S.current.pid)) {
+      S.current.pid = removedToKeep.get(S.current.pid);
+    }
+    showAlert("Συνδυάστηκαν " + plan.merges.length + " ομάδες διπλών εγγραφών" +
+      (plan.aborted.length ? "· " + plan.aborted.length + " έμειναν ανέπαφες (δες την επιβεβαίωση για τον λόγο)" : "") + ". 🔀",
+      plan.aborted.length ? "info" : "success");
   } catch (err) { showAlert(friendlyError(err), "error"); }
 }
 
@@ -4177,8 +4593,14 @@ function renderExclusions() {
     ' <button type="button" class="exclusion-remove-btn" data-excl-remove="' + i + '" title="Αφαίρεση">✖</button></span>'
   ).join(" ");
   box.querySelectorAll("[data-excl-remove]").forEach((b) => b.addEventListener("click", async () => {
-    const next = S.admin.exclusions.filter((_, i) => i !== Number(b.getAttribute("data-excl-remove")));
-    await saveExclusions(next);
+    const idx = Number(b.getAttribute("data-excl-remove"));
+    const x = S.admin.exclusions[idx];
+    if (!x) return;
+    const ok = await confirmDialog("Αφαίρεση εξαίρεσης;",
+      "Η εξαίρεση «" + nameOf(x.fromId) + " 🚫→ " + nameOf(x.toId) + "» θα διαγραφεί, " +
+      "οπότε η επόμενη κλήρωση θα μπορεί να τους ταιριάξει.", "Ναι, αφαίρεση");
+    if (!ok) return;
+    await saveExclusions(S.admin.exclusions.filter((_, i) => i !== idx));
   }));
 }
 async function saveExclusions(next) {
@@ -4377,6 +4799,189 @@ async function repairAssignmentLinks(manual) {
 }
 $("repairLinksBtn").addEventListener("click", () => repairAssignmentLinks(true));
 
+// ---- emailIndex: σιωπηλός συγχρονισμός από τον admin ----
+// Κρατά το emailIndex ευθυγραμμισμένο με τα private emails: δημιουργεί/
+// διορθώνει όσα λείπουν (π.χ. μετά από claim, που το διαγράφει) και
+// σβήνει όσα δεν αντιστοιχούν πια σε συμμετέχοντα. Σε διπλές εγγραφές
+// με ίδιο email δείχνει στη συνδεδεμένη, αν υπάρχει.
+function scheduleEmailIndexSync() {
+  if (!S.current || S.current.role !== "admin") return;
+  clearTimeout(S.admin.emailSyncTimer);
+  S.admin.emailSyncTimer = setTimeout(syncEmailIndex, 1200);
+}
+async function syncEmailIndex() {
+  if (!S.current || S.current.role !== "admin" || S.admin.emailSyncing) return;
+  const code = S.current.code;
+  S.admin.emailSyncing = true;
+  try {
+    const desired = new Map(); // email -> {participantId, email, claimed}
+    const entries = [...S.admin.privates.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    for (const [pid, priv] of entries) {
+      const email = normalizeEmail(priv.email);
+      if (!email) continue;
+      const current = desired.get(email);
+      if (!current || (priv.authUid && !current.claimed)) {
+        desired.set(email, { participantId: pid, email, claimed: !!priv.authUid });
+      }
+    }
+    const snap = await getDocs(collection(db, "groups", code, "emailIndex"));
+    if (!S.current || S.current.code !== code) return;
+    const ops = [];
+    const seen = new Set();
+    for (const d of snap.docs) {
+      const want = desired.get(d.data().email);
+      const wantId = want ? await emailIndexId(want.email) : null;
+      if (!want || wantId !== d.id) {
+        ops.push((b) => b.delete(d.ref));
+      } else {
+        seen.add(want.email);
+        if (d.data().participantId !== want.participantId || !!d.data().claimed !== want.claimed) {
+          ops.push((b) => b.set(d.ref, want));
+        }
+      }
+    }
+    for (const want of desired.values()) {
+      if (seen.has(want.email)) continue;
+      const id = await emailIndexId(want.email);
+      ops.push((b) => b.set(doc(db, "groups", code, "emailIndex", id), want));
+    }
+    if (ops.length) await commitOps(ops);
+  } catch (_) { /* σιωπηλός συγχρονισμός: ξαναδοκιμάζει στο επόμενο άνοιγμα */ }
+  finally { S.admin.emailSyncing = false; }
+}
+
+// ---- Διαχειριστής και συμμετέχων; ----
+// Ενεργοποίηση: συνδέει υπάρχουσα μη συνδεδεμένη εγγραφή με το email του
+// admin, αλλιώς δημιουργεί νέα. Δουλεύει και σε κλειστή ομάδα (admin).
+// Επιστρέφει το participantId. Με confirmLink ρωτά πριν τη σύνδεση.
+async function ensureAdminParticipant(code, confirmLink) {
+  const [partsSnap, privSnap] = await Promise.all([
+    getDocs(collection(db, "groups", code, "participants")),
+    getDocs(collection(db, "groups", code, "private"))
+  ]);
+  const names = new Map(partsSnap.docs.map((d) => [d.id, d.data().name || d.id]));
+  const myEmail = normalizeEmail(S.user.email);
+  let linkPid = null, linkPriv = null;
+  for (const d of privSnap.docs) {
+    const priv = d.data();
+    if (priv.authUid === S.user.uid) {
+      // Ήδη συμμετέχων: βεβαιώσου ότι υπάρχει members doc.
+      await setDoc(doc(db, "groups", code, "members", S.user.uid),
+        { participantId: d.id, joinedAt: serverTimestamp() }, { merge: true });
+      return d.id;
+    }
+    if (myEmail && normalizeEmail(priv.email) === myEmail) {
+      if (priv.authUid) {
+        throw new Error("Υπάρχει ήδη συνδεδεμένη εγγραφή με το email σου («" +
+          (names.get(d.id) || d.id) + "») σε άλλον λογαριασμό. Αποσύνδεσέ την πρώτα από τη λίστα συμμετεχόντων.");
+      }
+      linkPid = d.id; linkPriv = priv;
+    }
+  }
+  if (linkPid) {
+    if (confirmLink) {
+      const ok = await confirmDialog("🎁 Σύνδεση υπάρχουσας εγγραφής;",
+        "Υπάρχει ήδη εγγραφή συμμετέχοντα με το email σου: «" + (names.get(linkPid) || linkPid) + "». " +
+        "Να συνδεθεί ο λογαριασμός σου με αυτήν αντί να δημιουργηθεί νέα;", "Ναι, σύνδεση");
+      if (!ok) return null;
+    }
+    const batch = writeBatch(db);
+    batch.update(doc(db, "groups", code, "private", linkPid),
+      { authUid: S.user.uid, inviteId: null, claimedAt: serverTimestamp() });
+    batch.set(doc(db, "groups", code, "members", S.user.uid),
+      { participantId: linkPid, joinedAt: serverTimestamp() });
+    if (linkPriv.inviteId) batch.delete(doc(db, "groups", code, "invites", linkPriv.inviteId));
+    if (myEmail) {
+      batch.set(doc(db, "groups", code, "emailIndex", await emailIndexId(myEmail)),
+        { participantId: linkPid, email: myEmail, claimed: true });
+    }
+    await batch.commit();
+    return linkPid;
+  }
+  const pid = randomId();
+  const name = S.user.displayName || (S.user.email ? S.user.email.split("@")[0] : "Διαχειριστής");
+  const batch = writeBatch(db);
+  batch.set(doc(db, "groups", code, "participants", pid),
+    { name, wishlist: "", lastSeenAt: Date.now() });
+  batch.set(doc(db, "groups", code, "private", pid), {
+    authUid: S.user.uid, phone: "", email: S.user.email || "",
+    assignedToId: null, assignedToName: null, assignedToUid: null, santaUid: null,
+    santaThreadId: null, recipientThreadId: null, revealedAt: null, emailSent: false,
+    selfRegistered: false, inviteId: null, claimedAt: serverTimestamp(), createdAt: serverTimestamp()
+  });
+  batch.set(doc(db, "groups", code, "members", S.user.uid),
+    { participantId: pid, joinedAt: serverTimestamp() });
+  if (myEmail) {
+    batch.set(doc(db, "groups", code, "emailIndex", await emailIndexId(myEmail)),
+      { participantId: pid, email: myEmail, claimed: true });
+  }
+  await batch.commit();
+  return pid;
+}
+
+$("aParticipantChk").addEventListener("change", async (e) => {
+  if (!S.current || S.current.role !== "admin") return;
+  if (S.current.group.schemaVersion !== 2) {
+    showAlert("Η ομάδα είναι ακόμη στην παλιά μορφή — τρέξε πρώτα τη μετάβαση.", "info");
+    renderAdminHeader();
+    return;
+  }
+  const code = S.current.code;
+  const turningOn = e.target.checked;
+  try {
+    if (turningOn) {
+      const pid = await ensureAdminParticipant(code, true);
+      if (!pid) { renderAdminHeader(); return; }
+      S.current.isParticipant = true;
+      S.current.pid = pid;
+      renderAdminHeader();
+      showAlert("Είσαι πλέον και συμμετέχων σε αυτή την ομάδα. 🎁", "success");
+      return;
+    }
+    // Απενεργοποίηση: διαγραφή της εγγραφής συμμετοχής (μένει admin).
+    const pid = S.current.pid;
+    const pub = (pid && S.admin.participants.get(pid)) || {};
+    const priv = (pid && S.admin.privates.get(pid)) || {};
+    if (S.current.group.drawCompleted &&
+        (priv.assignedToId || [...S.admin.privates.values()].some((p) => p.assignedToId === pid))) {
+      showAlert("Η κλήρωση έχει γίνει και συμμετέχεις σε αυτήν. Κάνε πρώτα επαναφορά κλήρωσης για να βγεις από τους συμμετέχοντες.", "error");
+      renderAdminHeader();
+      return;
+    }
+    const ok = await confirmDialog("🎁 Αφαίρεση από συμμετέχοντες;",
+      "Η εγγραφή συμμετοχής σου («" + (pub.name || "εσύ") + "») θα διαγραφεί οριστικά από την ομάδα. " +
+      "Θα παραμείνεις διαχειριστής. Αν θέλεις να κρατήσεις την εγγραφή και απλώς να αποσυνδέσεις τον λογαριασμό, " +
+      "χρησιμοποίησε το «🔓 Αποσύνδεση» στη λίστα συμμετεχόντων.", "Ναι, διαγραφή εγγραφής");
+    if (!ok) { renderAdminHeader(); return; }
+    const ops = [
+      (b) => b.delete(doc(db, "groups", code, "participants", pid)),
+      (b) => b.delete(doc(db, "groups", code, "private", pid)),
+      (b) => b.delete(doc(db, "groups", code, "members", S.user.uid))
+    ];
+    if (priv.inviteId) ops.push((b) => b.delete(doc(db, "groups", code, "invites", priv.inviteId)));
+    if (priv.email) {
+      const idxId = await emailIndexId(priv.email);
+      const idxSnap = await getDoc(doc(db, "groups", code, "emailIndex", idxId)).catch(() => null);
+      if (idxSnap && idxSnap.exists() && idxSnap.data().participantId === pid) {
+        ops.push((b) => b.delete(doc(db, "groups", code, "emailIndex", idxId)));
+      }
+    }
+    const newExclusions = S.admin.exclusions.filter((x) => x.fromId !== pid && x.toId !== pid);
+    if (newExclusions.length !== S.admin.exclusions.length) {
+      ops.push((b) => b.set(doc(db, "groups", code, "adminOnly", "state"),
+        { exclusions: newExclusions }, { merge: true }));
+    }
+    await commitOps(ops);
+    S.current.isParticipant = false;
+    S.current.pid = null;
+    renderAdminHeader();
+    showAlert("Δεν είσαι πλέον συμμετέχων σε αυτή την ομάδα. Παραμένεις διαχειριστής. 🛠️", "success");
+  } catch (err) {
+    showAlert(err && err.message && !err.code ? err.message : friendlyError(err), "error");
+    renderAdminHeader();
+  }
+});
+
 // ---- Βόρειος Πόλος (διαχειριστής) ----
 $("publishNorthPoleBtn").addEventListener("click", async () => {
   const text = $("northPoleText").value.trim();
@@ -4388,6 +4993,12 @@ $("publishNorthPoleBtn").addEventListener("click", async () => {
   } catch (err) { showAlert(friendlyError(err), "error"); }
 });
 $("clearNorthPoleBtn").addEventListener("click", async () => {
+  const current = S.current && S.current.group.northPoleAlert;
+  if (!current) { showAlert("Δεν υπάρχει ενεργή ανακοίνωση για καθαρισμό.", "info"); return; }
+  const ok = await confirmDialog("🧹 Καθαρισμός ανακοίνωσης;",
+    "Η ανακοίνωση Βόρειου Πόλου «" + current + "» θα διαγραφεί και δεν θα εμφανίζεται πια στους συμμετέχοντες.",
+    "Ναι, καθαρισμός");
+  if (!ok) return;
   try {
     await updateDoc(doc(db, "groups", S.current.code),
       { northPoleAlert: null, updatedAt: serverTimestamp() });
@@ -4638,12 +5249,25 @@ $("csvImportInput").addEventListener("change", async (e) => {
     let start = 0;
     const header = rows[0].map((h) => h.trim().toLowerCase());
     if (header.includes("name") || header.includes("όνομα")) start = 1;
+    const dataRows = rows.slice(start);
+    const ok = await confirmDialog("⬆️ Εισαγωγή CSV;",
+      "Θα προστεθούν έως " + dataRows.length + " συμμετέχοντες στην ομάδα «" +
+      (S.current.group.name || S.current.code) + "» με νέους κωδικούς πρόσκλησης (εμφανίζονται μία φορά). " +
+      "Γραμμές χωρίς όνομα ή με email που υπάρχει ήδη θα παραλειφθούν. Δεν διαγράφεται κανένας υπάρχων συμμετέχων.",
+      "Ναι, εισαγωγή");
+    if (!ok) return;
     const issued = [];
     let skipped = 0;
-    for (const r of rows.slice(start)) {
+    const skippedDuplicates = [];
+    const knownEmails = new Set(
+      [...S.admin.privates.values()].map((p) => normalizeEmail(p.email)).filter(Boolean));
+    for (const r of dataRows) {
       const name = (r[0] || "").trim();
       if (!name) { skipped++; continue; }
       const data = { name, phone: (r[1] || "").trim(), email: (r[2] || "").trim(), wishlist: (r[3] || "").trim() };
+      const emailKey = normalizeEmail(data.email);
+      if (emailKey && knownEmails.has(emailKey)) { skippedDuplicates.push(name); continue; }
+      if (emailKey) knownEmails.add(emailKey);
       const { codePlain } = await createParticipant(data, true);
       issued.push({ ...data, codePlain });
     }
@@ -4652,6 +5276,9 @@ $("csvImportInput").addEventListener("change", async (e) => {
     $("csvImportReport").innerHTML =
       '<div class="alert alert-success">Εισήχθησαν ' + issued.length + " συμμετέχοντες" +
       (skipped ? " (" + skipped + " γραμμές χωρίς όνομα παραλείφθηκαν)" : "") +
+      (skippedDuplicates.length
+        ? " Παραλείφθηκαν ως διπλά email: " + skippedDuplicates.map(esc).join(", ") + "."
+        : "") +
       ". Οι κωδικοί πρόσκλησης εμφανίζονται μόνο τώρα:</div>" +
       issued.map((x) =>
         '<div class="broadcast-row"><div><strong>' + esc(x.name) + '</strong> <span class="code-pill mono">' + esc(x.codePlain) + "</span></div>" +
@@ -4760,7 +5387,7 @@ async function deleteGroup(code) {
   if (typed === null) return;
   if (normalizeGroupCode(typed) !== code) { showAlert("Ο κωδικός δεν ταίριαξε — η διαγραφή ακυρώθηκε.", "info"); return; }
   try {
-    for (const sub of ["threads", "participants", "private", "invites", "members", "admins", "adminOnly", "messages"]) {
+    for (const sub of ["threads", "participants", "private", "invites", "members", "admins", "adminOnly", "messages", "emailIndex"]) {
       const snap = await getDocs(collection(db, "groups", code, sub)).catch(() => null);
       if (!snap) continue;
       if (sub === "threads") {
@@ -4851,6 +5478,7 @@ $("runMigrationBtn").addEventListener("click", async () => {
       { exclusions }, { merge: true }));
 
     let claimedKept = 0;
+    let emailIndexCount = 0;
     for (const pDoc of partsSnap.docs) {
       const pid = pDoc.id;
       const p = pDoc.data();
@@ -4889,6 +5517,13 @@ $("runMigrationBtn").addEventListener("click", async () => {
         claimedAt: keepClaim ? (ep.claimedAt || null) : null,
         createdAt: p.createdAt || serverTimestamp()
       }));
+      if (normalizeEmail(p.email)) {
+        emailIndexCount++;
+        const idxId = await emailIndexId(p.email);
+        const idxEmail = normalizeEmail(p.email);
+        ops.push((b) => b.set(doc(db, "groups", code, "emailIndex", idxId),
+          { participantId: pid, email: idxEmail, claimed: keepClaim }));
+      }
     }
 
     // Τελικό βήμα: αντικατάσταση του group doc μόνο με πεδία v2
@@ -4924,6 +5559,7 @@ $("runMigrationBtn").addEventListener("click", async () => {
       ["Συμμετέχοντες που μεταφέρθηκαν", partsSnap.size],
       ["Νέοι κωδικοί πρόσκλησης", issued.length],
       ["Ήδη συνδεδεμένοι (κρατήθηκαν)", claimedKept],
+      ["Εγγραφές emailIndex (σύνδεση με email)", emailIndexCount],
       ["Εξαιρέσεις κλήρωσης", exclusions.length],
       ["Παλιά μηνύματα (αρχείο διαχειριστή)", legacyMsgsSnap ? legacyMsgsSnap.size : "άγνωστο"],
       ["Κλήρωση ολοκληρωμένη (διατηρήθηκε)", v2Group.drawCompleted ? "Ναι" : "Όχι"],

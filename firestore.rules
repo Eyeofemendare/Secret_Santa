@@ -72,6 +72,22 @@ service cloud.firestore {
       return isSuper() || isAdmin(code);
     }
 
+    // Verified account email (Google sign-in, or a verified email/password
+    // account). Claim-by-email and reading one's own emailIndex doc both
+    // require it: an unverified address proves nothing about ownership.
+    function verifiedEmail() {
+      return signedIn()
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '') is string
+        && request.auth.token.email != '';
+    }
+
+    // The given (stored, lowercase) email is the caller's verified email.
+    function ownEmail(email) {
+      return verifiedEmail() && email is string
+        && email == request.auth.token.email.lower();
+    }
+
     function myParticipantId(code) {
       return get(/databases/$(database)/documents/groups/$(code)/members/$(uid())).data.participantId;
     }
@@ -170,15 +186,20 @@ service cloud.firestore {
       // before the batch that private doc either did not exist
       // (self-register; its own create rule checks allowSelfRegister /
       // drawCompleted) or was unclaimed (claim; its own update rule checks
-      // the invite hash). This stops a removed member re-joining alone
-      // while their private doc still names them.
-      allow create: if signedIn() && memberUid == uid()
-        && keysOnly(['participantId', 'joinedAt'])
-        && groupOpen(code)
-        && existsAfter(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId))
-        && getAfter(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId)).data.authUid == uid()
-        && (!exists(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId))
-            || get(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId)).data.get('authUid', null) == null);
+      // the invite hash or the verified email). This stops a removed
+      // member re-joining alone while their private doc still names them.
+      // Exception: an admin/super may create a members doc directly (the
+      // "admin is also a participant" toggle, incl. in a closed group).
+      // Admins can already update/delete members and read every private
+      // doc, so this grants them nothing new.
+      allow create: if keysOnly(['participantId', 'joinedAt'])
+        && ((isAdminOrSuper(code) && groupExists(code))
+            || (signedIn() && memberUid == uid()
+                && groupOpen(code)
+                && existsAfter(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId))
+                && getAfter(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId)).data.authUid == uid()
+                && (!exists(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId))
+                    || get(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId)).data.get('authUid', null) == null)));
       allow update: if isAdminOrSuper(code)
         && keysOnly(['participantId', 'joinedAt']);
       allow delete: if isAdminOrSuper(code)
@@ -253,6 +274,21 @@ service cloud.firestore {
                 && !existsAfter(/databases/$(database)/documents/groups/$(code)/invites/$(request.resource.data.inviteId))
                 && existsAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid()))
                 && getAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid())).data.participantId == participantId)
+            // Claim by verified email: the record's email is the caller's
+            // verified account email, so no invite code is needed. Same
+            // shape as invite claim (only the three claim fields change,
+            // members doc created in the same batch); inviteId is set to
+            // null and any stale invite doc becomes unusable because the
+            // record is no longer unclaimed.
+            || (signedIn() && groupOpen(code)
+                && resource.data.get('authUid', null) == null
+                && request.resource.data.authUid == uid()
+                && changedOnly(['authUid', 'inviteId', 'claimedAt'])
+                && request.resource.data.get('inviteId', null) == null
+                && resource.data.get('email', null) is string
+                && ownEmail(resource.data.email.lower())
+                && existsAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid()))
+                && getAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid())).data.participantId == participantId)
             // Owner, open group: contact details and chat/reveal bookkeeping
             // only. Assignment fields are admin-only.
             || (isMember(code) && groupOpen(code)
@@ -281,6 +317,46 @@ service cloud.firestore {
       // the claim batch (after the batch, that participant is theirs).
       allow delete: if isAdminOrSuper(code)
         || (signedIn() && groupOpen(code)
+            && existsAfter(/databases/$(database)/documents/groups/$(code)/private/$(resource.data.participantId))
+            && getAfter(/databases/$(database)/documents/groups/$(code)/private/$(resource.data.participantId)).data.authUid == uid());
+    }
+
+    // ---------- groups/{code}/emailIndex/{emailHash} ----------
+    // emailHash = sha256hex(lowercase email). Points at the participant
+    // record carrying that email, so its owner (verified email) can find
+    // and claim it without an invite code, and duplicates by email can be
+    // detected/merged. Maintained by admins/super (incl. a silent sync
+    // when the admin dashboard loads); the email owner may only write
+    // their own index doc as part of a claim/self-register batch that
+    // binds the named participant to their uid.
+    // Note: get of a non-existent index doc is denied for non-admins
+    // (resource is null, so ownership cannot be shown); the client treats
+    // that the same as "no record with your email", which also means the
+    // existence of someone else's index doc cannot be probed.
+
+    match /groups/{code}/emailIndex/{emailHash} {
+      function indexShape() {
+        return keysOnly(['participantId', 'email', 'claimed'])
+          && request.resource.data.keys().hasAll(['participantId', 'email', 'claimed'])
+          && request.resource.data.participantId is string
+          && request.resource.data.email is string
+          && request.resource.data.email == request.resource.data.email.lower()
+          && request.resource.data.claimed is bool;
+      }
+
+      allow get: if isAdminOrSuper(code)
+        || (isV2(code) && ownEmail(resource.data.email));
+      allow list: if isAdminOrSuper(code);
+      allow create, update: if indexShape()
+        && ((isAdminOrSuper(code) && groupExists(code))
+            || (groupOpen(code) && ownEmail(request.resource.data.email)
+                && existsAfter(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId))
+                && getAfter(/databases/$(database)/documents/groups/$(code)/private/$(request.resource.data.participantId)).data.authUid == uid()));
+      // Admin/super, or the email owner deleting their index doc in the
+      // claim-by-email batch (after the batch, that participant is theirs;
+      // the admin sync later recreates it with claimed: true).
+      allow delete: if isAdminOrSuper(code)
+        || (groupOpen(code) && ownEmail(resource.data.email)
             && existsAfter(/databases/$(database)/documents/groups/$(code)/private/$(resource.data.participantId))
             && getAfter(/databases/$(database)/documents/groups/$(code)/private/$(resource.data.participantId)).data.authUid == uid());
     }
