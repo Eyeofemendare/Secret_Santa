@@ -2013,8 +2013,16 @@
       <div class="skeleton-box" style="height: 44px; width: 100%;"></div>
     </div>
 
+    <!-- ==================== VIEW 0: SEASON CLOSED ==================== -->
+    <div id="seasonClosedView" class="card hidden" style="max-width: 680px; margin: 0 auto 20px; text-align: center;">
+      <div style="font-size: 3rem; line-height: 1.2;">🎅</div>
+      <h2 style="margin: 10px 0 8px;">Η σεζόν έκλεισε</h2>
+      <p style="margin: 0 0 10px;">Το Secret Santa ολοκληρώθηκε για φέτος. Ευχαριστούμε όλους όσους συμμετείχαν!</p>
+      <p style="color: var(--muted); font-size: 0.92rem; margin: 0;">Η σύνδεση και η εγγραφή είναι προσωρινά κλειστές. Τα ξαναλέμε του χρόνου! 🎄</p>
+    </div>
+
     <!-- ==================== VIEW 1: LOGIN / AUTH (ΕΝΙΑΙΑ ΟΘΟΝΗ ΧΩΡΙΣ TABS) ==================== -->
-    <div id="authView">
+    <div id="authView" class="hidden">
       <div class="card" style="max-width: 680px; margin: 0 auto 20px;">
 
         <!-- 1. Κύρια Φόρμα Σύνδεσης Χρήστη -->
@@ -3310,6 +3318,11 @@
       updateDoc, deleteDoc, query, where, writeBatch, runTransaction, serverTimestamp, onSnapshot
     } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
+    // Season closed 27 Dec 2026: Firestore rules are locked deny-all.
+    // Set to false only after a proper Firebase Authentication redesign
+    // and new per-user/group Firestore rules are in place.
+    const SEASON_CLOSED = true;
+
     // =========================================================================
     // 0. SOFT CHRISTMAS BACKGROUND MUSIC & SOUND ENGINE (WEB AUDIO API)
     // =========================================================================
@@ -3613,14 +3626,14 @@
     const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
     const isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
 
-    if (!isStandalone && isIos) {
+    if (!SEASON_CLOSED && !isStandalone && isIos) {
       installAppBtn.classList.remove("hidden");
     }
 
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
       deferredInstallPrompt = e;
-      if (!isStandalone) {
+      if (!SEASON_CLOSED && !isStandalone) {
         installAppBtn.classList.remove("hidden");
       }
     });
@@ -9245,6 +9258,17 @@ ${namesSummary}
     // STARTUP: URL PARAMETERS & AUTO-LOGIN
     // =========================================================================
     async function initAppOnLoad() {
+      if (SEASON_CLOSED) {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+        showSkeletonLoader(false);
+        authView.classList.add("hidden");
+        participantView.classList.add("hidden");
+        adminView.classList.add("hidden");
+        logoutBtn.classList.add("hidden");
+        document.getElementById("seasonClosedView").classList.remove("hidden");
+        return;
+      }
+      authView.classList.remove("hidden");
       const params = new URLSearchParams(window.location.search);
       const joinParam = params.get("join");
       const groupParam = params.get("group");
